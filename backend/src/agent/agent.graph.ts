@@ -4,7 +4,7 @@ import { ChatOpenAI } from '@langchain/openai';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { StateGraph, Annotation, START, END } from '@langchain/langgraph';
 import { PrismaService } from '../common/prisma.service';
-import { KnowledgeBaseService } from '../knowledge-base/knowledge-base.service';
+import { KnowledgeBaseService, KbSource } from '../knowledge-base/knowledge-base.service';
 
 const OR_KEY = process.env.OPENROUTER_API_KEY || '';
 
@@ -49,6 +49,11 @@ export const AgentState = Annotation.Root({
   retrievalMode: Annotation<string>({
     reducer: (current, update) => update || current,
     default: () => 'unknown',
+  }),
+  /** Citations for the current answer; a fresh non-empty retrieval replaces. */
+  sources: Annotation<KbSource[]>({
+    reducer: (current, update) => (update && update.length ? update : current),
+    default: () => [],
   }),
   response: Annotation<string>(),
   responseMetadata: Annotation<Record<string, any> | null>({
@@ -222,6 +227,9 @@ export class AgentGraph {
           // Surfaced in the chat payload so a keyword-degraded answer is
           // visible instead of silently posing as semantic retrieval.
           retrievalMode: mode,
+          // Same hits, resolved to titles/locators, so the UI can show which
+          // document and criterion the answer was grounded in.
+          sources: await this.knowledgeBase.describeSources(state.companyId, results),
           messages: [{ role: 'system', content: `Knowledge base context (answer from this when relevant):\n${context}` }],
         };
       }
@@ -683,6 +691,7 @@ Examples of good responses:
       pendingAction: result.pendingAction,
       pendingActionData: result.pendingActionData,
       customerInfo: result.customerInfo,
+      sources: Array.isArray(result.sources) ? result.sources : [],
       actionSummary: result.actionSummary,
       executed: result.executed ?? [],
       sentiment: result.sentiment,

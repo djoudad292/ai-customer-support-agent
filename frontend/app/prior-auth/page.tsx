@@ -39,6 +39,7 @@ const CASES = [
 ];
 
 type AuditEntry = { time: string; text: string };
+type Source = { documentId?: string; title: string; criterion?: string; page?: number; section?: string; snippet?: string };
 
 export default function PriorAuthDemo() {
   const [activeCase, setActiveCase] = useState(CASES[0]);
@@ -47,6 +48,7 @@ export default function PriorAuthDemo() {
   const [status, setStatus] = useState("");
   const [decision, setDecision] = useState<string | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [sources, setSources] = useState<Source[]>([]);
   const convRef = useRef<string | null>(null);
 
   const stamp = () => new Date().toLocaleTimeString();
@@ -57,6 +59,7 @@ export default function PriorAuthDemo() {
     setLoading(true);
     setAnswer("");
     setDecision(null);
+    setSources([]);
     setStatus("");
     log(`Check started for case: ${activeCase.title}`);
     const waits = [0, 5000, 15000];
@@ -79,10 +82,11 @@ export default function PriorAuthDemo() {
           }),
         });
         if (!res.ok) throw new Error(`http ${res.status}`);
-        const d = (await res.json()) as { type: string; content: string; cited?: boolean; conversationId?: string | null };
+        const d = (await res.json()) as { type: string; content: string; cited?: boolean; conversationId?: string | null; sources?: Source[] };
         if (d.type === "error") throw new Error("backend-error");
         if (d.conversationId) convRef.current = d.conversationId;
         setAnswer(d.content);
+        setSources(d.sources ?? []);
         // Honest audit: only claim a *cited* evaluation when the backend
         // flagged citations. A citation-less answer is a draft, not a decision.
         if (d.cited) log("Agent returned cited evaluation");
@@ -157,6 +161,22 @@ export default function PriorAuthDemo() {
             <div className="mt-3 min-h-[220px] rounded-xl border border-slate-800 bg-slate-900 p-4 text-[13px] leading-relaxed whitespace-pre-wrap">
               {answer || <span className="text-slate-500">Pick a case and run the check. The agent reads the sample criteria documents and cites the exact rules that apply.</span>}
             </div>
+
+            {sources.length > 0 && (
+              <div className="mt-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
+                <h3 className="text-[12px] font-semibold uppercase tracking-wider text-slate-400">Sources used</h3>
+                <ul className="mt-2 space-y-1.5 text-[12px] leading-relaxed text-slate-400">
+                  {sources.map((src, i) => (
+                    <li key={`${src.documentId ?? "src"}-${i}`} className="border-l-2 border-slate-700 pl-3">
+                      <span className="text-slate-300">{src.title}</span>
+                      {src.criterion && <> — <span className="font-medium text-slate-300">{src.criterion}</span></>}
+                      {src.page !== undefined && <span> · p.{src.page}</span>}
+                      {src.section && <span> · {src.section}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {answer && (
               <div className="mt-4">

@@ -310,6 +310,101 @@ describe('ensureChunks backfill', () => {
   });
 });
 
+describe('describeSources', () => {
+  const hit = (text: string, similarity = 0.8, source = 'doc-1') => ({ text, similarity, source });
+
+  it('resolves document titles and the criterion/page/section markers', async () => {
+    const { prisma } = makePrisma();
+    (prisma.document.findMany as jest.Mock).mockResolvedValue([
+      { id: 'doc-1', title: 'MRI Lumbar Spine Criteria' },
+    ]);
+    const service = makeService(prisma);
+
+    const sources = await service.describeSources('c1', [
+      hit(
+        'Criterion M-1 (conservative care first): Lumbar MRI without contrast is medically appropriate after 6 weeks of supervised conservative treatment. See page 2, section Conservative Care.',
+        0.91,
+      ),
+    ]);
+
+    expect(sources).toHaveLength(1);
+    expect(sources[0]).toEqual({
+      documentId: 'doc-1',
+      title: 'MRI Lumbar Spine Criteria',
+      criterion: 'M-1',
+      page: 2,
+      section: 'Conservative Care',
+      snippet: expect.any(String),
+    });
+  });
+
+  it('keeps only the strongest hit per criterion, strongest first overall', async () => {
+    const { prisma } = makePrisma();
+    (prisma.document.findMany as jest.Mock).mockResolvedValue([
+      { id: 'doc-1', title: 'Referral Criteria' },
+    ]);
+    const service = makeService(prisma);
+
+    const sources = await service.describeSources('c1', [
+      hit('Criterion R-1: state urgency. See page 1, section Triage.', 0.6, 'doc-1'),
+      hit('Criterion R-1: state urgency. Longer duplicate chunk.', 0.95, 'doc-1'),
+      hit('Criterion R-2: attach ECG. See page 2, section Cardiac.', 0.8, 'doc-1'),
+    ]);
+
+    expect(sources.map((s) => s.criterion)).toEqual(['R-1', 'R-2']);
+    // The weaker duplicate chunk did not survive.
+    expect(sources[0].snippet).toContain('Longer duplicate chunk');
+  });
+
+  it('emits one document-level source when the chunk carries no markers', async () => {
+    const { prisma } = makePrisma();
+    (prisma.document.findMany as jest.Mock).mockResolvedValue([{ id: 'doc-1', title: 'FAQ' }]);
+    const service = makeService(prisma);
+
+    const sources = await service.describeSources('c1', [
+      hit('Our refund window is 30 days from purchase.', 0.7),
+    ]);
+
+    expect(sources).toEqual([
+      {
+        documentId: 'doc-1',
+        title: 'FAQ',
+        criterion: undefined,
+        page: undefined,
+        section: undefined,
+        snippet: 'Our refund window is 30 days from purchase.',
+      },
+    ]);
+  });
+
+  it('caps the list at five citations, ordered by similarity', async () => {
+    const { prisma } = makePrisma();
+    (prisma.document.findMany as jest.Mock).mockResolvedValue([{ id: 'doc-1', title: 'Criteria' }]);
+    const service = makeService(prisma);
+
+    const hits = ['A', 'B', 'C', 'D', 'E', 'F'].map((letter, i) =>
+      hit(`Criterion ${letter}-1: rule.`, 0.9 - i * 0.1),
+    );
+    const sources = await service.describeSources('c1', hits);
+
+    expect(sources).toHaveLength(5);
+    expect(sources.map((s) => s.criterion)).toEqual(['A-1', 'B-1', 'C-1', 'D-1', 'E-1']);
+  });
+
+  it('never queries documents for an empty hit list and falls back to Untitled', async () => {
+    const { prisma } = makePrisma();
+    const service = makeService(prisma);
+
+    await expect(service.describeSources('c1', [])).resolves.toEqual([]);
+    expect(prisma.document.findMany).not.toHaveBeenCalled();
+
+    (prisma.document.findMany as jest.Mock).mockResolvedValue([]);
+    const [source] = await service.describeSources('c1', [hit('Some chunk text.', 0.5, 'doc-gone')]);
+    expect(source.title).toBe('Untitled');
+    expect(source.documentId).toBe('doc-gone');
+  });
+});
+
 describe('sentence-aware chunking', () => {
   beforeEach(() => {
     delete process.env.OPENAI_API_KEY;

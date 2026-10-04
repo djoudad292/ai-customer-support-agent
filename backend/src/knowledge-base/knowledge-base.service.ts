@@ -25,6 +25,16 @@ export interface KbSearchResult {
   mode: RetrievalMode;
 }
 
+/** One citation rendered next to an answer (document + criterion locator). */
+export interface KbSource {
+  documentId: string;
+  title: string;
+  criterion?: string;
+  page?: number;
+  section?: string;
+  snippet: string;
+}
+
 /** Chunks handed to the model per turn (unchanged from the keyword era). */
 const RESULT_LIMIT = 4;
 /** Rows re-embedded per request. Bounded so a cold tenant cannot hang a chat turn. */
@@ -34,6 +44,8 @@ const KEYWORD_SCAN_LIMIT = 2000;
 const KEYWORD_MIN_SCORE = 0.1;
 const SEARCH_MIN_SCORE = 0.3;
 const SEARCH_RESULT_LIMIT = 5;
+/** Citations shown next to an answer — a long KB must not flood the bubble. */
+const SOURCE_LIMIT = 5;
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'are', 'but', 'not', 'you', 'your', 'our', 'was', 'were', 'has', 'have',
@@ -313,11 +325,7 @@ export class KnowledgeBaseService {
       if (!current || hit.similarity > current.similarity) best.set(hit.source, hit);
     }
 
-    const docs = await this.prisma.document.findMany({
-      where: { companyId, id: { in: [...best.keys()] } },
-      select: { id: true, title: true },
-    });
-    const titles = new Map(docs.map((d) => [d.id, d.title]));
+    const titles = await this.documentTitles(companyId, [...best.keys()]);
 
     return [...best.values()]
       // 0.3 is a lexical-scale floor; cosine hits already passed the vector
@@ -332,6 +340,52 @@ export class KnowledgeBaseService {
         score: Number(hit.similarity.toFixed(4)),
         retrievalMode: mode,
       }));
+  }
+
+  /** One lookup for document titles so every caller labels hits the same way. */
+  private async documentTitles(companyId: string, ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const docs = await this.prisma.document.findMany({
+      where: { companyId, id: { in: ids } },
+      select: { id: true, title: true },
+    });
+    return new Map(docs.map((d) => [d.id, d.title]));
+  }
+
+  /**
+   * Turns chunk hits into displayable citations: document title plus the
+   * criterion/page/section markers the documents carry. Deduped to the
+   * strongest hit per criterion, strongest first — evidence shown next to an
+   * answer, not a second retrieval path.
+   */
+  async describeSources(companyId: string, hits: KbChunkHit[]): Promise<KbSource[]> {
+    if (!hits.length) return [];
+
+    const titles = await this.documentTitles(companyId, [...new Set(hits.map((h) => h.source))]);
+
+    const best = new Map<string, KbSource & { similarity: number }>();
+    for (const hit of hits) {
+      const criterion = hit.text.match(/\bcriterion\s+([a-z]+-\d+)\b/i)?.[1]?.toUpperCase();
+      const page = Number(hit.text.match(/\bpage\s+(\d+)\b/i)?.[1]);
+      const section = hit.text.match(/\bsection\s+([^.]+?)(?:\.|$)/i)?.[1]?.trim();
+      const key = `${hit.source}|${criterion ?? ''}`;
+      const source: KbSource & { similarity: number } = {
+        documentId: hit.source,
+        title: titles.get(hit.source) ?? 'Untitled',
+        criterion,
+        page: Number.isFinite(page) ? page : undefined,
+        section: section || undefined,
+        snippet: hit.text.replace(/\s+/g, ' ').trim().slice(0, 160),
+        similarity: hit.similarity,
+      };
+      const current = best.get(key);
+      if (!current || source.similarity > current.similarity) best.set(key, source);
+    }
+
+    return [...best.values()]
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, SOURCE_LIMIT)
+      .map(({ similarity: _similarity, ...source }) => source);
   }
 
   /** Best-effort mode label for an empty query (no retrieval was attempted). */

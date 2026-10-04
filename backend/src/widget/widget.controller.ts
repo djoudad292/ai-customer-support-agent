@@ -86,6 +86,8 @@ export class WidgetController {
 .action-card .ac-badge{flex:0 0 auto;font-weight:700}
 .action-card .ac-id{color:#7fd1a7;font-weight:600}
 .action-card.bad .ac-id{color:#e08b95}
+.sources{display:flex;flex-direction:column;gap:4px;max-width:85%;align-self:flex-start}
+.source{font-size:11px;line-height:1.45;color:#8b98a5;border-left:2px solid #2f3b48;padding:3px 8px;background:#11161d;border-radius:0 6px 6px 0}
   </style>
 </head>
 <body>
@@ -153,10 +155,30 @@ export class WidgetController {
       box.scrollTop = box.scrollHeight;
     }
 
+    function addSources(list) {
+      var box = document.getElementById('msgs');
+      var wrap = document.createElement('div');
+      wrap.className = 'sources';
+      for (var i = 0; i < list.length; i++) {
+        var s = list[i] || {};
+        var el = document.createElement('div');
+        el.className = 'source';
+        var parts = [s.title || 'Source'];
+        if (s.criterion) parts.push(s.criterion);
+        if (s.page) parts.push('p.' + s.page);
+        if (s.section) parts.push(s.section);
+        el.textContent = parts.join(' \\u00b7 ');
+        wrap.appendChild(el);
+      }
+      box.appendChild(wrap);
+      box.scrollTop = box.scrollHeight;
+    }
+
     function receive(d) {
       if (d.type === 'message') {
         if (d.conversationId) CONV_ID = d.conversationId;
         addMsg(d.content, 'bot');
+        if (d.sources && d.sources.length) addSources(d.sources);
         if (d.executed && d.executed.length) {
           addActionCard(d.executed);
           if (window.parent !== window) {

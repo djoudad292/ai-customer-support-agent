@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
 import { PrismaService } from '../common/prisma.service';
 import { AgentGraph } from './agent.graph';
-import { KnowledgeBaseService } from '../knowledge-base/knowledge-base.service';
+import { KnowledgeBaseService, KbSource } from '../knowledge-base/knowledge-base.service';
 
 /**
  * Folds every yielded stream chunk ({ [nodeName]: partialState }) into a single
@@ -9,6 +11,16 @@ import { KnowledgeBaseService } from '../knowledge-base/knowledge-base.service';
  * history is read from the DB, so `messages` replacement across chunks is
  * irrelevant. Values undefined/null do NOT overwrite an existing key.
  */
+/**
+ * Prisma's Json column wants plain JSON values; KbSource is JSON-shaped but
+ * typed without index signatures, so the conversion happens exactly here —
+ * one cast at the storage boundary instead of `any` spreading everywhere.
+ */
+function sourcesMetadata(sources: KbSource[]): Prisma.InputJsonValue | undefined {
+  if (!sources.length) return undefined;
+  return JSON.parse(JSON.stringify({ sources })) as Prisma.InputJsonValue;
+}
+
 export function accumulateGraphState(updates: Record<string, any>[]): Record<string, any> {
   const state: Record<string, any> = {};
   for (const chunk of updates) {
@@ -75,7 +87,7 @@ export class AgentService {
     // a full LLM router round-trip (~20-30s) and guarantees citation-shaped
     // output instead of conversational chatter.
     if (/evaluate\b.*\bcriteria/i.test(message)) {
-      const { response, mode } = await this.evaluateWithCitations(companyId, message);
+      const { response, mode, sources } = await this.evaluateWithCitations(companyId, message);
       await this.prisma.message.create({
         data: {
           id: crypto.randomUUID(),
@@ -83,9 +95,10 @@ export class AgentService {
           senderType: 'agent',
           senderId: 'ai-agent',
           content: response,
+          metadata: sourcesMetadata(sources),
         },
       });
-      return { conversationId, response, action: null, actionSummary: '', executed: [], trace: this.trace, metadata: null, retrievalMode: mode };
+      return { conversationId, response, action: null, actionSummary: '', executed: [], trace: this.trace, metadata: null, retrievalMode: mode, sources };
     }
 
     const history = conversation?.messages.map((m) => ({
@@ -126,10 +139,12 @@ export class AgentService {
         trace: this.trace,
         metadata: result.responseMetadata ?? null,
         retrievalMode: result.retrievalMode ?? 'unknown',
+        sources: Array.isArray(result.sources) ? (result.sources as KbSource[]) : [],
       };
     }
 
     const state = accumulateGraphState(updates);
+    const sources: KbSource[] = Array.isArray(state.sources) ? state.sources : [];
 
     await this.prisma.message.create({
       data: {
@@ -138,6 +153,9 @@ export class AgentService {
         senderType: 'agent',
         senderId: 'ai-agent',
         content: state.response,
+        // Stored on the message so history/mobile can show what grounded the
+        // answer, not just the answer text.
+        metadata: sourcesMetadata(sources),
       },
     });
 
@@ -150,6 +168,7 @@ export class AgentService {
       trace: this.trace,
       metadata: state.responseMetadata ?? null,
       retrievalMode: state.retrievalMode || 'unknown',
+      sources,
     };
   }
 
@@ -161,12 +180,13 @@ export class AgentService {
   private async evaluateWithCitations(
     companyId: string,
     request: string,
-  ): Promise<{ response: string; mode: string }> {
+  ): Promise<{ response: string; mode: string; sources: KbSource[] }> {
     const { results: chunks, mode } = await this.knowledgeBase.searchChunks(companyId, request);
     this.logger.log(`Evaluation retrieval mode: ${mode}`);
     if (!chunks.length) {
       throw new Error('NO_CRITERIA');
     }
+    const sources = await this.knowledgeBase.describeSources(companyId, chunks);
     const prompt = `You are a prior-authorization clinical review assistant working with SAMPLE evaluation data (not medical advice).
 Use ONLY the criteria below. Cite every rule you apply as [Criterion X-N] with its page/section.
 If the request lacks information a criterion needs, state exactly what is missing and route to the exception queue / human review. Never invent criteria.
@@ -188,6 +208,6 @@ Respond in exactly this shape:
       ],
       { maxTokens: 1024, temperature: 0 },
     );
-    return { response, mode };
+    return { response, mode, sources };
   }
 }

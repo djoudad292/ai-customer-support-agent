@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AgentService } from '../agent/agent.service';
 import { PrismaService } from '../common/prisma.service';
+import { KbSource } from '../knowledge-base/knowledge-base.service';
 
 export interface WidgetChatPayload {
   type: 'message' | 'error';
@@ -12,6 +13,8 @@ export interface WidgetChatPayload {
   cited?: boolean;
   /** 'vector' = pgvector cosine search, 'keyword-degraded' = no embeddings available. */
   retrievalMode?: string;
+  /** Documents/criteria the answer was grounded in; empty when retrieval found nothing. */
+  sources?: KbSource[];
   code?: string;
 }
 
@@ -64,6 +67,7 @@ export class WidgetChatService {
         executed: Array.isArray(result.executed) ? (result.executed as unknown[]) : [],
         cited,
         retrievalMode: result.retrievalMode || 'unknown',
+        sources: Array.isArray(result.sources) ? result.sources : [],
       };
     } catch (err) {
       const code = (err as Error).message || '';
