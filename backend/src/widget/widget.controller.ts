@@ -116,8 +116,23 @@ export class WidgetController {
     var STARTER = new URLSearchParams(location.search).get('starter');
     var STARTER_SENT_KEY = 'supportai-starter-sent';
 
+    // Transport: native WebSocket when the backend exposes /ws, plain REST
+    // otherwise. One socket turn at a time; anything slow, failed, or closed
+    // falls back to POST /widget/chat so a socket outage can never wedge chat.
+    var ws = null;
+    var wsReady = false;
+    var wsAttempts = 0;
+    var reconnectTimer = null;
+    var inflight = null; // { data, timer, fellBack } — at most one socket turn
+    var restPending = 0;
+
     function setStatus(text) {
       document.getElementById('status').textContent = text;
+    }
+
+    function updateTyping() {
+      var busy = restPending > 0 || (inflight && !inflight.fellBack);
+      document.getElementById('typing').style.display = busy ? 'flex' : 'none';
     }
 
     function addMsg(text, who) {
@@ -174,7 +189,7 @@ export class WidgetController {
       box.scrollTop = box.scrollHeight;
     }
 
-    function receive(d) {
+    function deliver(d) {
       if (d.type === 'message') {
         if (d.conversationId) CONV_ID = d.conversationId;
         addMsg(d.content, 'bot');
@@ -187,7 +202,38 @@ export class WidgetController {
         }
       }
       if (d.type === 'error') addMsg(d.content, 'bot');
-      document.getElementById('typing').style.display = 'none';
+      updateTyping();
+    }
+
+    function receive(d) {
+      // Handshake/ack frames are transport state, not chat replies.
+      if (d.type === 'connected' || d.type === 'joined') return;
+      // This turn already went out over REST after a socket failure — a late
+      // socket frame must not render the same answer twice.
+      if (inflight && inflight.fellBack) return;
+      if (inflight) clearTimeout(inflight.timer);
+      inflight = null;
+      deliver(d);
+    }
+
+    function restChat(data) {
+      restPending++;
+      updateTyping();
+      fetch(API + '/widget/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      }).then(function(res) {
+        if (!res.ok) throw new Error('http ' + res.status);
+        return res.json();
+      }).then(function(d) {
+        restPending--;
+        deliver(d);
+      }).catch(function() {
+        restPending--;
+        deliver({ type: 'error', content: 'Sorry, something went wrong. Please try again.' });
+        setStatus('Reconnecting...');
+      });
     }
 
     function send() {
@@ -196,20 +242,89 @@ export class WidgetController {
       if (!text) return;
       addMsg(text, 'user');
       inp.value = '';
-      document.getElementById('typing').style.display = 'flex';
       setStatus('Online');
-      fetch(API + '/widget/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, conversationId: CONV_ID, companyId: COMPANY_ID })
-      }).then(function(res) {
-        if (!res.ok) throw new Error('http ' + res.status);
-        return res.json();
-      }).then(receive).catch(function() {
-        addMsg('Sorry, something went wrong. Please try again.', 'bot');
-        document.getElementById('typing').style.display = 'none';
+      var data = { message: text, conversationId: CONV_ID, companyId: COMPANY_ID };
+      // A tombstone (previous socket turn already handed to REST) is spent.
+      if (inflight && inflight.fellBack) inflight = null;
+      if (wsReady && !inflight) startWsTurn(data);
+      else restChat(data);
+    }
+
+    function startWsTurn(data) {
+      inflight = {
+        data: data,
+        fellBack: false,
+        timer: setTimeout(function() {
+          if (!inflight || inflight.fellBack) return;
+          inflight.fellBack = true;
+          try { ws && ws.close(); } catch (e) {}
+          restChat(inflight.data);
+        }, 60000)
+      };
+      updateTyping();
+      try {
+        ws.send(JSON.stringify({ event: 'chat', data: { message: data.message, conversationId: data.conversationId } }));
+      } catch (e) {
+        inflight.fellBack = true;
+        restChat(inflight.data);
+      }
+    }
+
+    function wsEndpoint() {
+      var u = new URL(API);
+      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      u.pathname = '/ws';
+      u.search = '?company=' + encodeURIComponent(COMPANY_ID);
+      return u.toString();
+    }
+
+    function scheduleReconnect() {
+      if (reconnectTimer) return;
+      wsAttempts++;
+      var delay = Math.min(1000 * Math.pow(2, wsAttempts - 1), 30000);
+      reconnectTimer = setTimeout(function() {
+        reconnectTimer = null;
+        connectWs();
+      }, delay);
+    }
+
+    function connectWs() {
+      if (ws || !window.WebSocket) return;
+      try {
+        ws = new WebSocket(wsEndpoint());
+      } catch (e) {
+        ws = null;
+        scheduleReconnect();
+        return;
+      }
+      ws.onopen = function() {
+        wsReady = true;
+        wsAttempts = 0;
+        setStatus('Online');
+        // Re-attach an existing thread after a reconnect so the conversation
+        // continues instead of forking into a new one.
+        if (CONV_ID) {
+          try { ws.send(JSON.stringify({ event: 'join', data: { conversationId: CONV_ID } })); } catch (e) {}
+        }
+      };
+      ws.onmessage = function(ev) {
+        var d;
+        try { d = JSON.parse(ev.data); } catch (e) { return; }
+        receive(d);
+      };
+      ws.onclose = function() {
+        wsReady = false;
+        ws = null;
         setStatus('Reconnecting...');
-      });
+        if (inflight && !inflight.fellBack) {
+          // The turn died with the socket — answer it over REST instead.
+          clearTimeout(inflight.timer);
+          inflight.fellBack = true;
+          restChat(inflight.data);
+        }
+        scheduleReconnect();
+      };
+      ws.onerror = function() {};
     }
 
     function maybeSendStarter() {
@@ -223,10 +338,11 @@ export class WidgetController {
     document.getElementById('send').onclick = send;
     document.getElementById('inp').onkeydown = function(e) { if (e.key === 'Enter') send(); };
 
-    // REST-only transport: no long-lived socket to babysit, so a plain health
-    // probe replaces the old onopen/onclose status handling.
+    // Socket when the backend exposes /ws; REST stays the guaranteed fallback.
+    connectWs();
+
     fetch(API + '/health').then(function(r) { return r.ok; }).then(function(ok) {
-      if (ok) setStatus('Online');
+      if (ok && !wsReady) setStatus('Online');
       maybeSendStarter();
     }).catch(function() { setStatus('Reconnecting...'); });
   </script>

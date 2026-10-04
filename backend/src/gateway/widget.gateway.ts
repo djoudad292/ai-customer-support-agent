@@ -56,6 +56,29 @@ export class WidgetGateway
     client.conversationId = undefined;
   }
 
+  /**
+   * Client (re)connected with a conversation it wants to keep. Ownership is
+   * checked with the same rule as the REST path; a foreign or unknown id
+   * resolves to undefined and the socket simply starts a fresh thread.
+   */
+  @SubscribeMessage('join')
+  async handleJoin(
+    @ConnectedSocket() client: WidgetSocket,
+    @MessageBody() data: { conversationId?: string | null },
+  ) {
+    const conversationId = await this.widgetChat.resolveOwnedConversation(
+      client.companyId || '',
+      data?.conversationId,
+    );
+    client.conversationId = conversationId;
+    client.send(
+      JSON.stringify({
+        type: 'joined',
+        conversationId: conversationId ?? null,
+      }),
+    );
+  }
+
   @SubscribeMessage('chat')
   async handleChat(
     @ConnectedSocket() client: WidgetSocket,

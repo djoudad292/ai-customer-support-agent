@@ -44,7 +44,7 @@ export class WidgetChatService {
       return { type: 'error', content: 'Missing company', code: 'BAD_REQUEST' };
     }
 
-    const conversationId = await this.safeConversationId(companyId, opts.conversationId);
+    const conversationId = await this.resolveOwnedConversation(companyId, opts.conversationId);
 
     try {
       const result = await this.agentService.chat(
@@ -85,8 +85,10 @@ export class WidgetChatService {
    * Guest isolation, stateless edition: a client-supplied id is only honoured
    * when that conversation actually belongs to the company the caller claims.
    * Anything else starts a fresh thread instead of appending to a foreign one.
+   * Public because the socket gateway validates `join` with this same rule —
+   * one ownership check, two transports.
    */
-  private async safeConversationId(
+  async resolveOwnedConversation(
     companyId: string,
     conversationId: unknown,
   ): Promise<string | undefined> {
