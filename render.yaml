@@ -42,6 +42,22 @@ services:
         sync: false
       - key: CF_ACCOUNT_ID
         sync: false
+      - key: SAMBANOVA_API_KEY
+        sync: false
+      - key: SAMBANOVA_API_KEY_2
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY_2
+        sync: false
+      - key: SILICONFLOW_API_KEY
+        sync: false
+      - key: SILICONFLOW_API_KEY_2
+        sync: false
+      - key: ZHIPU_API_KEY
+        sync: false
+      - key: ZHIPU_API_KEY_2
+        sync: false
       - key: JWT_SECRET
         sync: false
       - key: JWT_REFRESH_SECRET

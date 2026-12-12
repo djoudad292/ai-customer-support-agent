@@ -230,6 +230,10 @@ export class AgentGraph {
       ['cerebras', compatPool(process.env.CEREBRAS_API_KEY, process.env.CEREBRAS_API_KEY_2), process.env.CEREBRAS_MODEL || 'llama-3.3-70b', 'https://api.cerebras.ai/v1', 1024, 20000],
       ['github-models', compatPool(process.env.GITHUB_TOKEN, process.env.GITHUB_TOKEN_2), process.env.GITHUB_MODEL || 'gpt-4o-mini', 'https://models.github.ai/inference', 512, 20000],
       ['mistral', compatPool(process.env.MISTRAL_API_KEY, process.env.MISTRAL_API_KEY_2), process.env.MISTRAL_MODEL || 'mistral-small-latest', 'https://api.mistral.ai/v1', 512, 20000],
+      ['sambanova', compatPool(process.env.SAMBANOVA_API_KEY, process.env.SAMBANOVA_API_KEY_2), process.env.SAMBANOVA_MODEL || 'Meta-Llama-3.1-8B-Instruct', 'https://api.sambanova.ai/v1', 512, 20000],
+      ['nvidia', compatPool(process.env.NVIDIA_API_KEY, process.env.NVIDIA_API_KEY_2), process.env.NVIDIA_MODEL || 'meta/llama-3.1-8b-instruct', 'https://integrate.api.nvidia.com/v1', 512, 20000],
+      ['siliconflow', compatPool(process.env.SILICONFLOW_API_KEY, process.env.SILICONFLOW_API_KEY_2), process.env.SILICONFLOW_MODEL || 'Qwen/Qwen2.5-7B-Instruct', 'https://api.siliconflow.com/v1', 512, 20000],
+      ['zhipu', compatPool(process.env.ZHIPU_API_KEY, process.env.ZHIPU_API_KEY_2), process.env.ZHIPU_MODEL || 'glm-4.7-flash', 'https://api.z.ai/api/paas/v4', 512, 20000],
     ];
     if (process.env.CF_ACCOUNT_ID) {
       extraProviders.push(['cloudflare', compatPool(process.env.CF_API_TOKEN, process.env.CF_API_TOKEN_2), process.env.CF_MODEL || '@cf/openai/gpt-oss-20b', `https://api.cloudflare.com/client/v4/accounts/${process.env.CF_ACCOUNT_ID}/ai/v1`, 512, 20000]);
