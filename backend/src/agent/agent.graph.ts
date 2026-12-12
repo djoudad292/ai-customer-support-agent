@@ -412,6 +412,19 @@ Reply with ONLY the action identifier (none, capture_lead, book_appointment, cre
     if (/\b(urgent|emergency|critical|outage)\b/i.test(lastMessage.content) || /(locked out|cannot log in|can't log in|can not log in|account.{0,20}\bdown\b)/i.test(lastMessage.content)) {
       return { pendingAction: 'escalate', pendingActionData: {} };
     }
+    // Booking / lead / lookup: same classifier flakiness hit these too
+    // (a "book me a call on Friday" turn returned an empty action).
+    if (/\b(book|schedule|appointment|meeting|consultation|callback)\b/i.test(lastMessage.content) || /\bcall (me|on|for)\b/i.test(lastMessage.content)) {
+      return { pendingAction: 'book_appointment', pendingActionData: { preferredTime: lastMessage.content.slice(0, 200) } };
+    }
+    const leadEmail = lastMessage.content.match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
+    if (leadEmail && /(my name is|i'm|i am|quote|contact|reach|interested|phone|call me)/i.test(lastMessage.content)) {
+      return { pendingAction: 'capture_lead', pendingActionData: {} };
+    }
+    const orderNumber = lastMessage.content.match(/(?:order|#)\s*(\w[\w-]*)/i);
+    if (orderNumber && /\b(where|track|status|delivery|arrive|shipping)\b/i.test(lastMessage.content)) {
+      return { pendingAction: 'lookup_order', pendingActionData: { orderNumber: orderNumber[1] } };
+    }
 
     try {
       const content = await this.invokeLlm([{ role: 'user', content: systemPrompt }], {
