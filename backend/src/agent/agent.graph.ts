@@ -145,6 +145,30 @@ export class AgentGraph {
         this.logger.warn(`OpenRouter free retry failed: ${e}`);
       }
     }
+    // Groq free tier: generous daily quota, no credits needed. Key pool
+    // (GROQ_API_KEY, GROQ_API_KEY_2, ...) rotates per call like the Gemini
+    // pool below, so one exhausted key does not kill the demo.
+    const groqKeys = [
+      process.env.GROQ_API_KEY,
+      ...(process.env.GROQ_API_KEY_2 ? process.env.GROQ_API_KEY_2.split(/[\s,]+/) : []),
+    ].filter(Boolean) as string[];
+    const groqModel = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+    for (const gkey of groqKeys) {
+      try {
+        const groq = new ChatOpenAI({
+          apiKey: gkey,
+          modelName: groqModel,
+          maxTokens: Math.min(opts.maxTokens, 1024),
+          temperature: opts.temperature,
+          configuration: { baseURL: 'https://api.groq.com/openai/v1' },
+        });
+        const groqResult = await this.withTimeout(groq.invoke(messages as any), 20000, 'groq');
+        return groqResult.content.toString();
+      } catch (e) {
+        primaryErr = e;
+        this.logger.warn(`Groq key ...${gkey.slice(-6)} model ${groqModel} failed: ${e}`);
+      }
+    }
     // Space/comma-separated pool: GOOGLE_API_KEY, GOOGLE_API_KEY_2, ... —
     // rotates per call so one exhausted key no longer kills the demo.
     // Only gemini-2.5-flash is verified reachable from here: the other flash
