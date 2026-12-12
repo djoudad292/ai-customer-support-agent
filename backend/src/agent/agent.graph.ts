@@ -193,6 +193,52 @@ export class AgentGraph {
         this.logger.warn(`HF key ...${hkey.slice(-6)} model ${hfModel} failed: ${e}`);
       }
     }
+    // Additional free-tier OpenAI-compatible providers, each with its own
+    // rotating key pool. Env-gated: no keys configured = provider skipped.
+    // Order: Cerebras (fast, generous free tier) -> GitHub Models (free
+    // with a GitHub account) -> Mistral (free experiment plan) ->
+    // Cloudflare Workers AI (10k neurons/day free allocation).
+    const compatPool = (a?: string, b?: string): string[] =>
+      [a, ...(b ? b.split(/[\s,]+/) : [])].filter(Boolean) as string[];
+    const tryCompat = async (
+      label: string,
+      keys: string[],
+      model: string,
+      baseURL: string,
+      cap: number,
+      timeoutMs: number,
+    ): Promise<string | null> => {
+      for (const key of keys) {
+        try {
+          const client = new ChatOpenAI({
+            apiKey: key,
+            modelName: model,
+            maxTokens: Math.min(opts.maxTokens, cap),
+            temperature: opts.temperature,
+            configuration: { baseURL },
+          });
+          const r = await this.withTimeout(client.invoke(messages as any), timeoutMs, label);
+          return r.content.toString();
+        } catch (e) {
+          primaryErr = e;
+          this.logger.warn(`${label} key ...${key.slice(-6)} model ${model} failed: ${e}`);
+        }
+      }
+      return null;
+    };
+    const extraProviders: Array<[string, string[], string, string, number, number]> = [
+      ['cerebras', compatPool(process.env.CEREBRAS_API_KEY, process.env.CEREBRAS_API_KEY_2), process.env.CEREBRAS_MODEL || 'llama-3.3-70b', 'https://api.cerebras.ai/v1', 1024, 20000],
+      ['github-models', compatPool(process.env.GITHUB_TOKEN, process.env.GITHUB_TOKEN_2), process.env.GITHUB_MODEL || 'gpt-4o-mini', 'https://models.github.ai/inference', 512, 20000],
+      ['mistral', compatPool(process.env.MISTRAL_API_KEY, process.env.MISTRAL_API_KEY_2), process.env.MISTRAL_MODEL || 'mistral-small-latest', 'https://api.mistral.ai/v1', 512, 20000],
+      ...(process.env.CF_ACCOUNT_ID
+        ? [['cloudflare', compatPool(process.env.CF_API_TOKEN, process.env.CF_API_TOKEN_2), process.env.CF_MODEL || '@cf/openai/gpt-oss-20b', `https://api.cloudflare.com/client/v4/accounts/${process.env.CF_ACCOUNT_ID}/ai/v1`, 512, 20000] as Array<[string, string[], string, string, number, number]>]
+        : []),
+    ];
+    for (const [label, keys, model, baseURL, cap, tms] of extraProviders) {
+      if (!keys.length) continue;
+      const out = await tryCompat(label, keys, model, baseURL, cap, tms);
+      if (out) return out;
+    }
     // Space/comma-separated pool: GOOGLE_API_KEY, GOOGLE_API_KEY_2, ... —
     // rotates per call so one exhausted key no longer kills the demo.
     // Only gemini-2.5-flash is verified reachable from here: the other flash

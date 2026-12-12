@@ -24,6 +24,24 @@ services:
         sync: false
       - key: HF_TOKEN_2
         sync: false
+      - key: CEREBRAS_API_KEY
+        sync: false
+      - key: CEREBRAS_API_KEY_2
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_TOKEN_2
+        sync: false
+      - key: MISTRAL_API_KEY
+        sync: false
+      - key: MISTRAL_API_KEY_2
+        sync: false
+      - key: CF_API_TOKEN
+        sync: false
+      - key: CF_API_TOKEN_2
+        sync: false
+      - key: CF_ACCOUNT_ID
+        sync: false
       - key: JWT_SECRET
         sync: false
       - key: JWT_REFRESH_SECRET
