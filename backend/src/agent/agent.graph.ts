@@ -391,6 +391,23 @@ Customer: ${lastMessage.content}
 
 Reply with ONLY the action identifier (none, capture_lead, book_appointment, create_ticket, lookup_order, escalate):`;
 
+    // Deterministic overrides for explicit requests: free-tier classifiers
+    // intermittently miss these (verified live: refund created a ticket
+    // 1/3 runs, escalate executed 1/3 runs). Explicit phrases always win.
+    if (/\brefund\b/i.test(lastMessage.content)) {
+      return {
+        pendingAction: 'create_ticket',
+        pendingActionData: {
+          subject: lastMessage.content.slice(0, 200),
+          priority: 'medium',
+          category: 'billing',
+        },
+      };
+    }
+    if (/\b(escalate|human agent|real person|talk to (a |an )?human|connect me to.*human)/i.test(lastMessage.content)) {
+      return { pendingAction: 'escalate', pendingActionData: {} };
+    }
+
     try {
       const content = await this.invokeLlm([{ role: 'user', content: systemPrompt }], {
         maxTokens: 256,
@@ -776,7 +793,16 @@ Examples of good responses:
         ]};
       }
 
-      return { response: responseContent, responseMetadata: metadata };
+      // Free-tier models intermittently return empty content (verified
+      // live on a refund turn). Never ship an empty bubble: fall back to
+      // the executed action summary, or a plain help sentence.
+      const finalContent = responseContent?.trim()
+        ? responseContent
+        : state.actionSummary
+          ? `${state.actionSummary}. Is there anything else I can help with?`
+          : 'Thanks for your message — I can help with orders, shipping, returns or opening a support ticket. What would you like to do?';
+
+      return { response: finalContent, responseMetadata: metadata };
     } catch (error) {
       // Fail loudly: a canned greeting here once posed as a "cited evaluation"
       // on the prior-auth demo and burned a live buyer conversation. The
