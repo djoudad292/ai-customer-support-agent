@@ -230,10 +230,10 @@ export class AgentGraph {
       ['cerebras', compatPool(process.env.CEREBRAS_API_KEY, process.env.CEREBRAS_API_KEY_2), process.env.CEREBRAS_MODEL || 'llama-3.3-70b', 'https://api.cerebras.ai/v1', 1024, 20000],
       ['github-models', compatPool(process.env.GITHUB_TOKEN, process.env.GITHUB_TOKEN_2), process.env.GITHUB_MODEL || 'gpt-4o-mini', 'https://models.github.ai/inference', 512, 20000],
       ['mistral', compatPool(process.env.MISTRAL_API_KEY, process.env.MISTRAL_API_KEY_2), process.env.MISTRAL_MODEL || 'mistral-small-latest', 'https://api.mistral.ai/v1', 512, 20000],
-      ...(process.env.CF_ACCOUNT_ID
-        ? [['cloudflare', compatPool(process.env.CF_API_TOKEN, process.env.CF_API_TOKEN_2), process.env.CF_MODEL || '@cf/openai/gpt-oss-20b', `https://api.cloudflare.com/client/v4/accounts/${process.env.CF_ACCOUNT_ID}/ai/v1`, 512, 20000] as Array<[string, string[], string, string, number, number]>]
-        : []),
     ];
+    if (process.env.CF_ACCOUNT_ID) {
+      extraProviders.push(['cloudflare', compatPool(process.env.CF_API_TOKEN, process.env.CF_API_TOKEN_2), process.env.CF_MODEL || '@cf/openai/gpt-oss-20b', `https://api.cloudflare.com/client/v4/accounts/${process.env.CF_ACCOUNT_ID}/ai/v1`, 512, 20000]);
+    }
     for (const [label, keys, model, baseURL, cap, tms] of extraProviders) {
       if (!keys.length) continue;
       const out = await tryCompat(label, keys, model, baseURL, cap, tms);
