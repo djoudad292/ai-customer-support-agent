@@ -259,7 +259,7 @@ export class WidgetController {
           inflight.fellBack = true;
           try { ws && ws.close(); } catch (e) {}
           restChat(inflight.data);
-        }, 60000)
+        }, 15000)
       };
       updateTyping();
       try {
