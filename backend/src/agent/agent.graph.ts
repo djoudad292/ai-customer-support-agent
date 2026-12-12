@@ -169,6 +169,30 @@ export class AgentGraph {
         this.logger.warn(`Groq key ...${gkey.slice(-6)} model ${groqModel} failed: ${e}`);
       }
     }
+    // Hugging Face router (OpenAI-compatible, provider failover built in):
+    // free allowance, token pool rotates like the others. Placed before
+    // Gemini because its keys have repeatedly leaked/died first.
+    const hfKeys = [
+      process.env.HF_TOKEN,
+      ...(process.env.HF_TOKEN_2 ? process.env.HF_TOKEN_2.split(/[\s,]+/) : []),
+    ].filter(Boolean) as string[];
+    const hfModel = process.env.HF_MODEL || 'deepseek-ai/DeepSeek-V4.1-Flash';
+    for (const hkey of hfKeys) {
+      try {
+        const hf = new ChatOpenAI({
+          apiKey: hkey,
+          modelName: hfModel,
+          maxTokens: Math.min(opts.maxTokens, 512),
+          temperature: opts.temperature,
+          configuration: { baseURL: 'https://router.huggingface.co/v1' },
+        });
+        const hfResult = await this.withTimeout(hf.invoke(messages as any), 20000, 'hf');
+        return hfResult.content.toString();
+      } catch (e) {
+        primaryErr = e;
+        this.logger.warn(`HF key ...${hkey.slice(-6)} model ${hfModel} failed: ${e}`);
+      }
+    }
     // Space/comma-separated pool: GOOGLE_API_KEY, GOOGLE_API_KEY_2, ... —
     // rotates per call so one exhausted key no longer kills the demo.
     // Only gemini-2.5-flash is verified reachable from here: the other flash

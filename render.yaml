@@ -20,6 +20,10 @@ services:
         sync: false
       - key: GROQ_API_KEY_2
         sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: HF_TOKEN_2
+        sync: false
       - key: JWT_SECRET
         sync: false
       - key: JWT_REFRESH_SECRET
