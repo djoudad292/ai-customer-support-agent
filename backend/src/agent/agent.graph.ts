@@ -407,6 +407,11 @@ Reply with ONLY the action identifier (none, capture_lead, book_appointment, cre
     if (/\b(escalate|human agent|real person|talk to (a |an )?human|connect me to.*human)/i.test(lastMessage.content)) {
       return { pendingAction: 'escalate', pendingActionData: {} };
     }
+    // Urgent account/outage reports: the reply text promised escalation
+    // but nothing executed. Route them to the human queue for real.
+    if (/\b(urgent|emergency|critical|outage)\b/i.test(lastMessage.content) || /(locked out|cannot log in|can't log in|can not log in|account.{0,20}\bdown\b)/i.test(lastMessage.content)) {
+      return { pendingAction: 'escalate', pendingActionData: {} };
+    }
 
     try {
       const content = await this.invokeLlm([{ role: 'user', content: systemPrompt }], {
@@ -542,9 +547,23 @@ Reply with ONLY the action identifier (none, capture_lead, book_appointment, cre
     const lastMessage = this.lastHumanMessage(state);
     const content = lastMessage?.content || '';
 
+    // Weekday names ("book me a call on Friday morning") were not parsed:
+    // the fallback booked tomorrow while the reply promised Friday.
+    const WEEKDAYS: Record<string, number> = {
+      sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
+    };
+    const weekdayMatch = content.toLowerCase().match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+    const hourForPartOfDay = /\bafternoon\b/i.test(content) ? 14 : /\bevening\b/i.test(content) ? 18 : 10;
+
     const datePatterns = content.match(/(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}|\w+\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s*\d{4})?)/i);
     let startTime = new Date();
-    if (datePatterns) {
+    if (weekdayMatch) {
+      const target = WEEKDAYS[weekdayMatch[1]];
+      const delta = (target - startTime.getDay() + 7) % 7;
+      startTime.setDate(startTime.getDate() + delta);
+      startTime.setHours(hourForPartOfDay, 0, 0, 0);
+      if (startTime.getTime() <= Date.now()) startTime.setDate(startTime.getDate() + 7);
+    } else if (datePatterns) {
       const parsed = new Date(datePatterns[1]);
       if (!isNaN(parsed.getTime())) startTime = parsed;
     } else {
@@ -752,6 +771,7 @@ Reply with ONLY the action identifier (none, capture_lead, book_appointment, cre
 ${kbContext ? `\nKNOWLEDGE BASE CONTEXT (answer from this when relevant):\n${kbContext}` : ''}
 
 RULES:
+- Grounding: answer from the KNOWLEDGE BASE CONTEXT above when it is provided. If the customer asks about something not covered there (and it is not a greeting or small talk), politely say you don't have that information in your resources and offer what you CAN help with (orders, shipping, returns, tickets, bookings). Do not answer from general world knowledge.
 - Be conversational, not robotic. Vary your greetings and closings.
 - Keep responses concise (2-4 sentences max) unless explaining something complex.
 - If an ACTION TAKEN is noted, weave it naturally into your response with a confirmation.
@@ -802,7 +822,17 @@ Examples of good responses:
           ? `${state.actionSummary}. Is there anything else I can help with?`
           : 'Thanks for your message — I can help with orders, shipping, returns or opening a support ticket. What would you like to do?';
 
-      return { response: finalContent, responseMetadata: metadata };
+      // Free-tier models sometimes repeat the opening (observed verbatim
+      // on a lead-capture turn). If the opening chunk recurs later, cut
+      // the reply at the repetition instead of shipping it twice.
+      let deduped = finalContent;
+      const opening = finalContent.slice(0, 40);
+      if (opening.length === 40) {
+        const repeatAt = finalContent.indexOf(opening, 40);
+        if (repeatAt > 0) deduped = finalContent.slice(0, repeatAt).trim();
+      }
+
+      return { response: deduped, responseMetadata: metadata };
     } catch (error) {
       // Fail loudly: a canned greeting here once posed as a "cited evaluation"
       // on the prior-auth demo and burned a live buyer conversation. The
