@@ -125,6 +125,26 @@ export class AgentGraph {
       primaryErr = e;
       this.logger.warn(`Primary LLM (${modelName}) failed, failing over to Gemini: ${e}`);
     }
+    // Free-tier retry: paid OpenRouter slugs return 402 when the account is
+    // out of credits (the /diag probe still passes with max_tokens=16,
+    // masking this). openrouter/free needs no credits and keeps the demo
+    // alive until the account is topped up.
+    if (OR_KEY && !modelName.endsWith(':free') && modelName !== 'openrouter/free') {
+      try {
+        const free = new ChatOpenAI({
+          apiKey: OR_KEY,
+          modelName: 'openrouter/free',
+          maxTokens: Math.min(opts.maxTokens, 512),
+          temperature: opts.temperature,
+          configuration: { baseURL: 'https://openrouter.ai/api/v1' },
+        });
+        const freeResult = await this.withTimeout(free.invoke(messages as any), 25000, 'openrouter-free');
+        return freeResult.content.toString();
+      } catch (e) {
+        primaryErr = e;
+        this.logger.warn(`OpenRouter free retry failed: ${e}`);
+      }
+    }
     // Space/comma-separated pool: GOOGLE_API_KEY, GOOGLE_API_KEY_2, ... —
     // rotates per call so one exhausted key no longer kills the demo.
     // Only gemini-2.5-flash is verified reachable from here: the other flash
@@ -132,6 +152,7 @@ export class AgentGraph {
     // budget before any answer came back.
     const geminiModels = [
       ...(process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : []),
+      'gemini-3.5-flash-lite',
       'gemini-2.5-flash',
     ].filter((m, i, a) => a.indexOf(m) === i);
     const geminiKeys = [
