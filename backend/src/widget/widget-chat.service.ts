@@ -40,8 +40,11 @@ export class WidgetChatService {
   }): Promise<WidgetChatPayload> {
     const message = typeof opts.message === 'string' ? opts.message.trim() : '';
     const companyId = typeof opts.companyId === 'string' ? opts.companyId : '';
-    if (!message || !companyId) {
+    if (!companyId) {
       return { type: 'error', content: 'Missing company', code: 'BAD_REQUEST' };
+    }
+    if (!message) {
+      return { type: 'error', content: 'Please type a message.', code: 'EMPTY_MESSAGE' };
     }
 
     const conversationId = await this.resolveOwnedConversation(companyId, opts.conversationId);

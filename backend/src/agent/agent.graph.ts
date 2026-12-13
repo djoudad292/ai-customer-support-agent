@@ -414,6 +414,11 @@ Reply with ONLY the action identifier (none, capture_lead, book_appointment, cre
     }
     // Booking / lead / lookup: same classifier flakiness hit these too
     // (a "book me a call on Friday" turn returned an empty action).
+    // Callback requests without booking words are leads, not appointments
+    // ("please call me back about pricing" booked a meeting live).
+    if (/\b(call me back|please contact|reach out|get back to me|contact me)\b/i.test(lastMessage.content)) {
+      return { pendingAction: 'capture_lead', pendingActionData: {} };
+    }
     if (/\b(book|schedule|appointment|meeting|consultation|callback)\b/i.test(lastMessage.content) || /\bcall (me|on|for)\b/i.test(lastMessage.content)) {
       return { pendingAction: 'book_appointment', pendingActionData: { preferredTime: lastMessage.content.slice(0, 200) } };
     }
@@ -581,7 +586,7 @@ Reply with ONLY the action identifier (none, capture_lead, book_appointment, cre
       if (!isNaN(parsed.getTime())) startTime = parsed;
     } else {
       startTime.setDate(startTime.getDate() + 1);
-      startTime.setHours(10, 0, 0, 0);
+      startTime.setHours(hourForPartOfDay, 0, 0, 0);
     }
 
     const endTime = new Date(startTime);
