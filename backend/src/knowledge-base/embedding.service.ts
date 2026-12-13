@@ -67,10 +67,54 @@ export class EmbeddingService {
    * @throws EmbeddingUnavailableError when the key is missing or the API call
    * fails — callers must not substitute a meaningless vector.
    */
-  async generateEmbedding(text: string): Promise<number[]> {
+  async generateEmbedding(text: string, taskType: 'RETRIEVAL_QUERY' | 'RETRIEVAL_DOCUMENT' = 'RETRIEVAL_QUERY'): Promise<number[]> {
     const apiKey = this.apiKey;
     if (!apiKey) {
       throw new EmbeddingUnavailableError('OPENAI_API_KEY missing — vector retrieval unavailable');
+    }
+
+    const cleanText = String(text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, EMBEDDING_MAX_CHARS);
+
+    // Gemini native embeddings (gemini-embedding-001) with explicit
+    // 1536 output dimensionality — matches EMBEDDING_DIM, free tier.
+    if (this.model.startsWith('gemini-')) {
+      const res = await withTimeout(
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${this.model}:embedContent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            content: { parts: [{ text: cleanText }] },
+            outputDimensionality: EMBEDDING_DIM,
+            taskType,
+          }),
+        }),
+        EMBEDDING_TIMEOUT_MS,
+        'embedding',
+      ).catch((err: Error) => {
+        throw err instanceof EmbeddingUnavailableError
+          ? err
+          : new EmbeddingUnavailableError(`embedding request failed: ${err.message}`);
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw new EmbeddingUnavailableError(`Gemini embedding HTTP ${res.status}: ${body.slice(0, 150)}`);
+      }
+      const json: any = await res.json().catch((err: Error) => {
+        throw new EmbeddingUnavailableError(`embedding response unreadable: ${err.message}`);
+      });
+      const geminiEmbedding: unknown = json?.embedding?.values;
+      if (!Array.isArray(geminiEmbedding) || geminiEmbedding.length !== EMBEDDING_DIM) {
+        throw new EmbeddingUnavailableError(
+          `Gemini embedding dim ${Array.isArray(geminiEmbedding) ? geminiEmbedding.length : 'none'} != ${EMBEDDING_DIM} (model ${this.model})`,
+        );
+      }
+      return geminiEmbedding as number[];
     }
 
     const res = await withTimeout(
