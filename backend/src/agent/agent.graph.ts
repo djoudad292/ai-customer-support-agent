@@ -834,11 +834,16 @@ Examples of good responses:
       // Free-tier models intermittently return empty content (verified
       // live on a refund turn). Never ship an empty bubble: fall back to
       // the executed action summary, or a plain help sentence.
+      const sourceExcerpt = state.sources?.[0]?.snippet?.trim()
+        ? state.sources[0].snippet.trim().replace(/\s+/g, ' ').slice(0, 280)
+        : '';
       const finalContent = responseContent?.trim()
         ? responseContent
         : state.actionSummary
           ? `${state.actionSummary}. Is there anything else I can help with?`
-          : 'Thanks for your message — I can help with orders, shipping, returns or opening a support ticket. What would you like to do?';
+          : sourceExcerpt
+            ? `${sourceExcerpt}${sourceExcerpt.length >= 280 ? '…' : ''} Is there anything else I can help with?`
+            : 'Thanks for your message — I can help with orders, shipping, returns or opening a support ticket. What would you like to do?';
 
       // Free-tier models sometimes repeat the opening (observed verbatim
       // on a lead-capture turn). If the opening chunk recurs later, cut
