@@ -105,6 +105,8 @@ export class WidgetController {
   <div class="typing" id="typing"><span></span><span></span><span></span></div>
   <div class="input-bar">
     <input id="inp" placeholder="Type your message..." maxlength="2000" aria-label="Message" />
+    <button id="mic" aria-label="Talk: speak your message" aria-pressed="false" title="Talk: speak your message" style="padding:0 10px">🎤</button>
+    <button id="speakToggle" aria-label="Read replies aloud" aria-pressed="false" title="Read replies aloud" style="padding:0 10px">🔊</button>
     <button id="send">Send</button>
   </div>
   <script>
@@ -193,6 +195,7 @@ export class WidgetController {
       if (d.type === 'message') {
         if (d.conversationId) CONV_ID = d.conversationId;
         addMsg(d.content, 'bot');
+        if (voiceOn) speakReply(d.content);
         if (d.sources && d.sources.length) addSources(d.sources);
         if (d.executed && d.executed.length) {
           addActionCard(d.executed);
@@ -236,10 +239,70 @@ export class WidgetController {
       });
     }
 
+    // Voice Talk mode (same model as the Receptionist demo): mic dictates
+    // and sends; when enabled, bot replies are read aloud.
+    var voiceOn = false;
+    var voiceRec = null;
+    var voiceListening = false;
+
+    function speakReply(text) {
+      if (!('speechSynthesis' in window) || !text) return;
+      try { if (voiceRec) voiceRec.stop(); } catch (e) {}
+      voiceListening = false;
+      updateMicBtn();
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text);
+      u.rate = 1;
+      window.speechSynthesis.speak(u);
+    }
+
+    function updateMicBtn() {
+      var mic = document.getElementById('mic');
+      if (mic) {
+        mic.setAttribute('aria-pressed', voiceListening ? 'true' : 'false');
+        mic.textContent = voiceListening ? '🎙️' : '🎤';
+      }
+    }
+
+    function toggleListen() {
+      var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return;
+      if (voiceListening) {
+        try { voiceRec.stop(); } catch (e) {}
+        return;
+      }
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      var rec = new SR();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = function(event) {
+        var transcript = '';
+        try { transcript = event.results[0][0].transcript; } catch (e) {}
+        if (transcript && transcript.trim()) sendText(transcript.trim());
+      };
+      rec.onerror = function() { voiceListening = false; updateMicBtn(); };
+      rec.onend = function() { voiceListening = false; updateMicBtn(); };
+      voiceRec = rec;
+      try {
+        rec.start();
+        voiceListening = true;
+        updateMicBtn();
+      } catch (e) {
+        voiceListening = false;
+        updateMicBtn();
+      }
+    }
+
     function send() {
       var inp = document.getElementById('inp');
       var text = inp.value.trim().slice(0, 2000);
       if (!text) return;
+      sendText(text);
+    }
+
+    function sendText(text) {
+      var inp = document.getElementById('inp');
       addMsg(text, 'user');
       inp.value = '';
       setStatus('Online');
@@ -336,6 +399,20 @@ export class WidgetController {
     }
 
     document.getElementById('send').onclick = send;
+    document.getElementById('mic').onclick = toggleListen;
+    document.getElementById('speakToggle').onclick = function() {
+      voiceOn = !voiceOn;
+      this.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
+      if (!voiceOn && window.speechSynthesis) window.speechSynthesis.cancel();
+    };
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+      document.getElementById('mic').disabled = true;
+      document.getElementById('mic').title = 'Voice input is not supported in this browser';
+    }
+    if (!('speechSynthesis' in window)) {
+      document.getElementById('speakToggle').disabled = true;
+      document.getElementById('speakToggle').title = 'Speech output is not supported in this browser';
+    }
     document.getElementById('inp').onkeydown = function(e) { if (e.key === 'Enter') send(); };
 
     // Socket when the backend exposes /ws; REST stays the guaranteed fallback.
