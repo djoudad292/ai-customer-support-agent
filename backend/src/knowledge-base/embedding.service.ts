@@ -52,7 +52,15 @@ export class EmbeddingService {
   }
 
   private get apiKey(): string {
-    return process.env.OPENAI_API_KEY || '';
+    return process.env.EMBEDDING_API_KEY || process.env.OPENAI_API_KEY || '';
+  }
+
+  /** OpenAI-compatible embeddings base URL (default: OpenAI). Any
+   *  provider serving text-embedding-3-small (1536-dim) can be used by
+   *  setting EMBEDDING_BASE_URL + EMBEDDING_API_KEY — e.g. a free-tier
+   *  LiteLLM/gateway-fronted deployment. Dimension is still enforced. */
+  private get baseUrl(): string {
+    return (process.env.EMBEDDING_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
   }
 
   /**
@@ -66,7 +74,7 @@ export class EmbeddingService {
     }
 
     const res = await withTimeout(
-      fetch('https://api.openai.com/v1/embeddings', {
+      fetch(`${this.baseUrl}/embeddings`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

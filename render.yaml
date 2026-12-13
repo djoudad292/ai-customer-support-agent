@@ -74,5 +74,9 @@ services:
         sync: false
       - key: EMBEDDING_MODEL
         value: text-embedding-3-small
+      - key: EMBEDDING_API_KEY
+        sync: false
+      - key: EMBEDDING_BASE_URL
+        sync: false
       - key: LLM_MODEL
         value: meta-llama/llama-3.1-8b-instruct
