@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { AgentService } from '../agent/agent.service';
 import { PrismaService } from '../common/prisma.service';
 import { KbSource } from '../knowledge-base/knowledge-base.service';
@@ -27,6 +28,8 @@ export interface WidgetChatPayload {
 @Injectable()
 export class WidgetChatService {
   private logger = new Logger(WidgetChatService.name);
+  /** In-memory TTS audio cache (provider:voice:text hash → mp3 bytes). */
+  private ttsCache = new Map<string, Buffer>();
 
   constructor(
     private agentService: AgentService,
@@ -91,6 +94,96 @@ export class WidgetChatService {
    * Public because the socket gateway validates `join` with this same rule —
    * one ownership check, two transports.
    */
+  /**
+   * REST poll feed for serverless hosts (no WebSockets): the widget polls
+   * every ~2s with the last message id it has seen; the server returns only
+   * newer messages plus the current latest id (used to skip backlog on the
+   * first poll). Same ownership rule as chat.
+   */
+  async poll(companyId: string, conversationId: string, sinceId?: string) {
+    const owned = await this.resolveOwnedConversation(companyId, conversationId);
+    if (!owned) return { messages: [] as any[], latestId: null as string | null };
+    const desc = await this.prisma.message.findMany({
+      where: { conversationId: owned },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    const asc = desc.reverse();
+    const latestId = asc.length ? asc[asc.length - 1].id : null;
+    let fresh = asc;
+    if (sinceId) {
+      const idx = asc.findIndex((m: any) => m.id === sinceId);
+      fresh = idx >= 0 ? asc.slice(idx + 1) : asc;
+    }
+    return {
+      messages: fresh.map((m: any) => ({
+        id: m.id,
+        senderType: m.senderType,
+        content: m.content,
+        createdAt: m.createdAt,
+      })),
+      latestId,
+    };
+  }
+
+  /**
+   * Cloned-voice TTS for widget spoken replies. Fish Audio clone preferred
+   * (free tier), ElevenLabs fallback; generated audio is cached in memory
+   * by (provider, voice, text) so repeated replies never re-spend credits.
+   * Returns null when no provider is configured (widget falls back to the
+   * browser's built-in voice).
+   */
+  async synthesizeSpeech(text: string): Promise<Buffer | null> {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!clean) return null;
+    const fishKey = process.env.FISH_API_KEY;
+    const fishVoice = process.env.FISH_VOICE_ID;
+    const elKey = process.env.ELEVENLABS_API_KEY;
+    const elVoice = process.env.ELEVENLABS_VOICE_ID;
+    const provider = fishKey && fishVoice ? 'fish' : elKey && elVoice ? 'elevenlabs' : null;
+    if (!provider) return null;
+
+    const cacheKey = createHash('sha256')
+      .update(`${provider}:${provider === 'fish' ? fishVoice : elVoice}:${clean}`)
+      .digest('hex');
+    const hit = this.ttsCache.get(cacheKey);
+    if (hit) return hit;
+
+    let audio: Buffer;
+    if (provider === 'fish') {
+      const res = await fetch('https://api.fish.audio/v1/tts', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${fishKey}`,
+          'Content-Type': 'application/json',
+          model: process.env.FISH_MODEL_ID || 's3-pro-free',
+        },
+        body: JSON.stringify({ text: clean, reference_id: fishVoice, format: 'mp3' }),
+      });
+      if (!res.ok) throw new Error(`Fish TTS HTTP ${res.status}: ${(await res.text()).slice(0, 150)}`);
+      audio = Buffer.from(await res.arrayBuffer());
+    } else {
+      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(elVoice!)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg', 'xi-api-key': elKey! },
+        body: JSON.stringify({
+          text: clean,
+          model_id: process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2',
+          voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+        }),
+      });
+      if (!res.ok) throw new Error(`ElevenLabs TTS HTTP ${res.status}: ${(await res.text()).slice(0, 150)}`);
+      audio = Buffer.from(await res.arrayBuffer());
+    }
+
+    if (this.ttsCache.size > 200) {
+      const first = this.ttsCache.keys().next().value;
+      if (first) this.ttsCache.delete(first);
+    }
+    this.ttsCache.set(cacheKey, audio);
+    return audio;
+  }
+
   async resolveOwnedConversation(
     companyId: string,
     conversationId: unknown,

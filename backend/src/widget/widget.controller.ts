@@ -255,15 +255,92 @@ export class WidgetController {
     var voiceRec = null;
     var voiceListening = false;
 
-    function speakReply(text) {
+    // Cloned-voice replies: audio is generated server-side (Fish/ElevenLabs)
+    // and played through a WebAudio context created inside a user gesture
+    // (speaker/mic click) — plain HTMLAudio.play() after an async fetch is
+    // blocked by browser autoplay policy and silently fell back to the
+    // robot browser voice. Any clone failure falls back to speechSynthesis.
+    var cloneCtx = null;
+    function unlockAudio() {
+      try {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        if (!cloneCtx) cloneCtx = new Ctx();
+        if (cloneCtx.state === 'suspended') cloneCtx.resume();
+      } catch (e) {}
+    }
+
+    function speakBrowser(text) {
       if (!('speechSynthesis' in window) || !text) return;
-      try { if (voiceRec) voiceRec.stop(); } catch (e) {}
-      voiceListening = false;
-      updateMicBtn();
-      window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(text);
       u.rate = 1;
       window.speechSynthesis.speak(u);
+    }
+
+    function speakCloned(text) {
+      return fetch(API + '/widget/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: String(text).slice(0, 500) })
+      }).then(function(res) {
+        if (!res.ok) throw new Error('clone unavailable');
+        return res.arrayBuffer();
+      }).then(function(buf) {
+        if (cloneCtx) {
+          if (cloneCtx.state === 'suspended') {
+            return cloneCtx.resume().then(function() { return playDecoded(buf); });
+          }
+          return playDecoded(buf);
+        }
+        var url = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' }));
+        var a = new Audio(url);
+        a.onended = function() { URL.revokeObjectURL(url); };
+        return a.play();
+      });
+    }
+
+    function playDecoded(buf) {
+      return cloneCtx.decodeAudioData(buf.slice(0)).then(function(decoded) {
+        var src = cloneCtx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(cloneCtx.destination);
+        src.start();
+      });
+    }
+
+    function speakReply(text) {
+      if (!text) return;
+      try { if (voiceRec) voiceRec.stop(); } catch (e) {}
+      voiceListening = false;
+      updateMicBtn();
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+      speakCloned(text).catch(function() { speakBrowser(text); });
+    }
+
+    // REST-mode poll feed: on serverless hosts there is no socket push for
+    // agent/human messages, so poll every 2s with a since-cursor. The first
+    // poll only sets the cursor (no backlog dump).
+    var lastPollId = null;
+    var pollTimer = null;
+    function pollOnce() {
+      if (!CONV_ID) return;
+      fetch(API + '/widget/poll?companyId=' + encodeURIComponent(COMPANY_ID) + '&conversationId=' + encodeURIComponent(CONV_ID) + (lastPollId ? '&since=' + encodeURIComponent(lastPollId) : ''))
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(d) {
+          if (!d) return;
+          if (!lastPollId) { lastPollId = d.latestId || null; return; }
+          (d.messages || []).forEach(function(m) {
+            if (m.senderType === 'customer') return;
+            deliver({ type: 'message', content: m.content, conversationId: CONV_ID });
+          });
+          if (d.latestId) lastPollId = d.latestId;
+        })
+        .catch(function() {});
+    }
+    function startPoll() {
+      if (pollTimer) return;
+      pollOnce();
+      pollTimer = setInterval(pollOnce, 2000);
     }
 
     function updateMicBtn() {
@@ -275,6 +352,7 @@ export class WidgetController {
     }
 
     function toggleListen() {
+      unlockAudio();
       var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) return;
       if (voiceListening) {
@@ -414,6 +492,7 @@ export class WidgetController {
     document.getElementById('send').onclick = send;
     document.getElementById('mic').onclick = toggleListen;
     document.getElementById('speakToggle').onclick = function() {
+      unlockAudio();
       voiceOn = !voiceOn;
       this.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
       this.innerHTML = voiceOn ? VOLUME_ON_ICON : VOLUME_X_ICON;
@@ -423,7 +502,7 @@ export class WidgetController {
       document.getElementById('mic').disabled = true;
       document.getElementById('mic').title = 'Voice input is not supported in this browser';
     }
-    if (!('speechSynthesis' in window)) {
+    if (!('speechSynthesis' in window) && !window.AudioContext) {
       document.getElementById('speakToggle').disabled = true;
       document.getElementById('speakToggle').title = 'Speech output is not supported in this browser';
     }
@@ -442,6 +521,7 @@ export class WidgetController {
         // transport — stop WS retries and report Online, not Reconnecting...
         restMode = true;
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        startPoll();
       }
       if (!wsReady) setStatus('Online');
       maybeSendStarter();
