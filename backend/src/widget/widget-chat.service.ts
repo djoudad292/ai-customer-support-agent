@@ -28,8 +28,40 @@ export interface WidgetChatPayload {
 @Injectable()
 export class WidgetChatService {
   private logger = new Logger(WidgetChatService.name);
-  /** In-memory TTS audio cache (provider:voice:text hash → mp3 bytes). */
-  private ttsCache = new Map<string, Buffer>();
+  private opsTablesReady = false;
+
+  /** Persistent ops tables (rate-limit hits + TTS audio cache), created lazily. */
+  private async ensureOpsTables(): Promise<void> {
+    if (this.opsTablesReady) return;
+    await this.prisma.$executeRaw`CREATE TABLE IF NOT EXISTS tts_cache (cache_key TEXT PRIMARY KEY, audio BYTEA NOT NULL, created_at TIMESTAMPTZ DEFAULT now())`;
+    await this.prisma.$executeRaw`CREATE TABLE IF NOT EXISTS rate_hits (hit_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
+    await this.prisma.$executeRaw`CREATE INDEX IF NOT EXISTS rate_hits_key_created_idx ON rate_hits (hit_key, created_at)`;
+    this.opsTablesReady = true;
+  }
+
+  /**
+   * DB-backed sliding-window limiter (60s): counts survive restarts and are
+   * shared across instances, unlike an in-memory map. Returns true when the
+   * caller is over the limit (the current hit is counted either way).
+   */
+  async rateLimited(key: string, limit: number): Promise<boolean> {
+    await this.ensureOpsTables();
+    await this.prisma.$executeRaw`DELETE FROM rate_hits WHERE hit_key = ${key} AND created_at < now() - interval '60 seconds'`;
+    await this.prisma.$executeRaw`INSERT INTO rate_hits (hit_key) VALUES (${key})`;
+    const rows = await this.prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM rate_hits WHERE hit_key = ${key}`;
+    return (rows[0]?.n ?? 0) > limit;
+  }
+
+  private async getTtsCache(cacheKey: string): Promise<Buffer | null> {
+    await this.ensureOpsTables();
+    const rows = await this.prisma.$queryRaw<{ audio: any }[]>`SELECT audio FROM tts_cache WHERE cache_key = ${cacheKey} LIMIT 1`;
+    return rows[0]?.audio ? Buffer.from(rows[0].audio) : null;
+  }
+
+  private async setTtsCache(cacheKey: string, audio: Buffer): Promise<void> {
+    await this.ensureOpsTables();
+    await this.prisma.$executeRaw`INSERT INTO tts_cache (cache_key, audio) VALUES (${cacheKey}, ${audio}) ON CONFLICT (cache_key) DO NOTHING`;
+  }
 
   constructor(
     private agentService: AgentService,
@@ -146,7 +178,7 @@ export class WidgetChatService {
     const cacheKey = createHash('sha256')
       .update(`${provider}:${provider === 'fish' ? fishVoice : elVoice}:${clean}`)
       .digest('hex');
-    const hit = this.ttsCache.get(cacheKey);
+    const hit = await this.getTtsCache(cacheKey).catch(() => null);
     if (hit) return hit;
 
     let audio: Buffer;
@@ -176,11 +208,7 @@ export class WidgetChatService {
       audio = Buffer.from(await res.arrayBuffer());
     }
 
-    if (this.ttsCache.size > 200) {
-      const first = this.ttsCache.keys().next().value;
-      if (first) this.ttsCache.delete(first);
-    }
-    this.ttsCache.set(cacheKey, audio);
+    await this.setTtsCache(cacheKey, audio).catch(() => undefined);
     return audio;
   }
 

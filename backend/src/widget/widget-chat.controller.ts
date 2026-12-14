@@ -8,20 +8,13 @@ export class WidgetChatController {
   constructor(private widgetChat: WidgetChatService) {}
 
   /**
-   * In-memory per-IP sliding-window limiter (60s). This backend has no
-   * throttler package; on serverless the map is per-instance, which still
-   * stops single-source abuse loops draining LLM/TTS credits. Polls get a
-   * generous limit (2s widget polling = ~30/min per client).
+   * Per-IP sliding-window limiter backed by Postgres (rate_hits table via
+   * WidgetChatService.rateLimited) — shared across instances and restarts,
+   * unlike an in-memory map. Polls get a generous limit (2s widget polling
+   * = ~30/min per client).
    */
-  private hits = new Map<string, number[]>();
-
-  private limited(key: string, limit: number): boolean {
-    const now = Date.now();
-    const arr = (this.hits.get(key) || []).filter((t) => now - t < 60000);
-    arr.push(now);
-    if (this.hits.size > 2000) this.hits.clear();
-    this.hits.set(key, arr);
-    return arr.length > limit;
+  private limited(key: string, limit: number): Promise<boolean> {
+    return this.widgetChat.rateLimited(key, limit);
   }
 
   private ipOf(req: any): string {
@@ -42,7 +35,7 @@ export class WidgetChatController {
     @Body()
     body: { companyId?: string; conversationId?: string | null; message?: string },
   ) {
-    if (this.limited(`chat:${this.ipOf(req)}`, 30)) {
+    if (await this.limited(`chat:${this.ipOf(req)}`, 30)) {
       return { type: 'error', content: 'Too many messages — please wait a moment and try again.', code: 'RATE_LIMITED' };
     }
     return this.widgetChat.run({
@@ -58,13 +51,13 @@ export class WidgetChatController {
    */
   @Get('poll')
   @ApiOperation({ summary: 'Poll for new conversation messages' })
-  poll(
+  async poll(
     @Req() req: any,
     @Query('companyId') companyId: string,
     @Query('conversationId') conversationId: string,
     @Query('since') since?: string,
   ) {
-    if (this.limited(`poll:${this.ipOf(req)}`, 180)) {
+    if (await this.limited(`poll:${this.ipOf(req)}`, 180)) {
       return { messages: [], latestId: null };
     }
     return this.widgetChat.poll(companyId || '', conversationId || '', since);
@@ -77,7 +70,7 @@ export class WidgetChatController {
   @Post('tts')
   @ApiOperation({ summary: 'Synthesize speech in the cloned voice' })
   async tts(@Req() req: any, @Body('text') text: unknown, @Res() res: any): Promise<void> {
-    if (this.limited(`tts:${this.ipOf(req)}`, 15)) {
+    if (await this.limited(`tts:${this.ipOf(req)}`, 15)) {
       res.status(429).json({ message: 'Too many voice requests — please wait a moment' });
       return;
     }
