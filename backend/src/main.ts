@@ -62,8 +62,8 @@ async function bootstrap() {
   const app = await getHandler();
   const port = process.env.PORT || 4000;
   await app.listen(port);
-  console.log(`🚀 Server running on http://localhost:${port}`);
-  console.log(`📚 Swagger docs: http://localhost:${port}/api`);
+  console.log(`Server running on http://localhost:${port}`);
+  console.log(`Swagger docs: http://localhost:${port}/api`);
 }
 
 if (!process.env.VERCEL) {

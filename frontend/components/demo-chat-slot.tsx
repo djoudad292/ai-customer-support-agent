@@ -1,7 +1,7 @@
 'use client';
 
 import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarCheck, Headphones, PackageSearch, Ticket, UserCheck } from 'lucide-react';
+import { CalendarCheck, Check, Headphones, PackageSearch, Ticket, UserCheck, X } from 'lucide-react';
 import { API_BASE } from '../lib/api';
 
 const DEMO_CHAT_SRC = `${API_BASE}/widget?company=demo`;
@@ -311,7 +311,7 @@ export function DemoChatSlot({ starter }: { starter?: string }) {
                 >
                   {activity.map((row) => {
                     const Icon = ACTION_ICONS[row.action.type];
-                    const prefix = row.action.ok ? '✓ ' : '✗ ';
+                    const StatusIcon = row.action.ok ? Check : X;
                     const idPart = row.action.id ? ` ${row.action.id}` : '';
                     return (
                       <li
@@ -325,7 +325,10 @@ export function DemoChatSlot({ starter }: { starter?: string }) {
                         <span
                           className={row.action.ok ? 'text-[#b9c7c1]' : 'text-[#d8a7ab]'}
                         >
-                          {prefix}
+                          <StatusIcon
+                            className={`mr-1 inline-block h-3 w-3 align-middle ${row.action.ok ? 'text-[#4c9a83]' : 'text-[#c96b6b]'}`}
+                            aria-hidden="true"
+                          />
                           {ACTION_LABELS[row.action.type]}
                           {idPart}
                           {' · '}

@@ -4,7 +4,7 @@ import * as bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 Seeding database...');
+  console.log('Seeding database...');
 
   const companyId = 'demo-company-001';
   const demoEmail = 'test@example.com';
@@ -27,7 +27,7 @@ async function main() {
       }
     }
   });
-  console.log('✅ Company created:', company.name);
+  console.log('Company created:', company.name);
 
   // Widget default tenant: the embeddable iframe opens with company=demo when
   // the host page configures no id, and conversations.company_id has an FK.
@@ -62,7 +62,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       companyId: widgetCompanyId
     }
   });
-  console.log('✅ Widget tenant created:', widgetCompanyId);
+  console.log('Widget tenant created:', widgetCompanyId);
 
   const user = await prisma.user.upsert({
     where: { email: demoEmail },
@@ -75,7 +75,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       companyId
     }
   });
-  console.log('✅ User created:', user.email);
+  console.log('User created:', user.email);
 
   const documents = [
     {
@@ -173,7 +173,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       create: doc
     });
   }
-  console.log('✅ Documents created:', documents.length);
+  console.log('Documents created:', documents.length);
 
   const tickets = [
     {
@@ -229,7 +229,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       }
     });
   }
-  console.log('✅ Tickets created:', tickets.length);
+  console.log('Tickets created:', tickets.length);
 
   const orders = [
     {
@@ -298,7 +298,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       }
     });
   }
-  console.log('✅ Orders created:', orders.length);
+  console.log('Orders created:', orders.length);
 
   const leads = [
     {
@@ -347,7 +347,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       }
     });
   }
-  console.log('✅ Leads created:', leads.length);
+  console.log('Leads created:', leads.length);
 
   const appointments = [
     {
@@ -396,7 +396,7 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       }
     });
   }
-  console.log('✅ Appointments created:', appointments.length);
+  console.log('Appointments created:', appointments.length);
 
   const departments = [
     { name: 'General Support', description: 'General customer inquiries', companyId },
@@ -417,14 +417,14 @@ Support: reply within 4 hours for high priority, within 24 hours otherwise. Esca
       }
     });
   }
-  console.log('✅ Departments created:', departments.length);
+  console.log('Departments created:', departments.length);
 
-  console.log('🎉 Seeding complete!');
+  console.log('Seeding complete!');
 }
 
 main()
   .catch((e) => {
-    console.error('❌ Seeding failed:', e);
+    console.error('Seeding failed:', e);
     process.exit(1);
   })
   .finally(async () => {

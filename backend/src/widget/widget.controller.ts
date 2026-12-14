@@ -83,7 +83,7 @@ export class WidgetController {
     @keyframes bounce{0%,80%,100%{transform:translateY(0)}40%{transform:translateY(-5px)}}
 .action-card{margin:0 14px 10px 14px;padding:8px 11px;border-radius:10px;font-size:12px;line-height:1.5;border:1px solid #1e242c;background:#0f1a15;color:#c9d6cf;display:flex;gap:8px;align-items:flex-start}
 .action-card.bad{background:#1a1214;color:#e6c9cd;border-color:#3a2429}
-.action-card .ac-badge{flex:0 0 auto;font-weight:700}
+.action-card .ac-badge{flex:0 0 auto;display:inline-flex;align-items:center}
 .action-card .ac-id{color:#7fd1a7;font-weight:600}
 .action-card.bad .ac-id{color:#e08b95}
 .sources{display:flex;flex-direction:column;gap:4px;max-width:85%;align-self:flex-start}
@@ -105,8 +105,8 @@ export class WidgetController {
   <div class="typing" id="typing"><span></span><span></span><span></span></div>
   <div class="input-bar">
     <input id="inp" placeholder="Type your message..." maxlength="2000" aria-label="Message" />
-    <button id="mic" aria-label="Talk: speak your message" aria-pressed="false" title="Talk: speak your message" style="padding:0 10px">🎤</button>
-    <button id="speakToggle" aria-label="Read replies aloud" aria-pressed="false" title="Read replies aloud" style="padding:0 10px">🔊</button>
+    <button id="mic" aria-label="Talk: speak your message" aria-pressed="false" title="Talk: speak your message" style="padding:0 10px;display:inline-flex;align-items:center;justify-content:center"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+    <button id="speakToggle" aria-label="Read replies aloud" aria-pressed="false" title="Read replies aloud" style="padding:0 10px;display:inline-flex;align-items:center;justify-content:center"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg></button>
     <button id="send">Send</button>
   </div>
   <script>
@@ -114,6 +114,13 @@ export class WidgetController {
     var COMPANY_ID = new URLSearchParams(location.search).get('company') || 'demo';
     var API = location.origin;
     var ACTION_LABELS = { ticket:'Support ticket', appointment:'Appointment', lead:'Contact saved', order:'Order checked', escalate:'Human handoff' };
+
+    var MIC_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+    var MIC_ON_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+    var VOLUME_X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>';
+    var VOLUME_ON_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    var CHECK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    var X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 
     var STARTER = new URLSearchParams(location.search).get('starter');
     var STARTER_SENT_KEY = 'supportai-starter-sent';
@@ -156,7 +163,7 @@ export class WidgetController {
         el.className = 'action-card' + (a.ok ? '' : ' bad');
         var badge = document.createElement('span');
         badge.className = 'ac-badge';
-        badge.textContent = a.ok ? '\\u2713' : '\\u2717';
+        badge.innerHTML = a.ok ? CHECK_ICON : X_ICON;
         el.appendChild(badge);
         var label = ACTION_LABELS[a.type] || a.type;
         if (a.id) {
@@ -263,7 +270,7 @@ export class WidgetController {
       var mic = document.getElementById('mic');
       if (mic) {
         mic.setAttribute('aria-pressed', voiceListening ? 'true' : 'false');
-        mic.textContent = voiceListening ? '🎙️' : '🎤';
+        mic.innerHTML = voiceListening ? MIC_ON_ICON : MIC_ICON;
       }
     }
 
@@ -409,6 +416,7 @@ export class WidgetController {
     document.getElementById('speakToggle').onclick = function() {
       voiceOn = !voiceOn;
       this.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
+      this.innerHTML = voiceOn ? VOLUME_ON_ICON : VOLUME_X_ICON;
       if (!voiceOn && window.speechSynthesis) window.speechSynthesis.cancel();
     };
     if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
