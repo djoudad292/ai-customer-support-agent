@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Query, Res, HttpStatus, HttpCode } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Req, Res, HttpStatus, HttpCode } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { WidgetChatService } from './widget-chat.service';
 
@@ -6,6 +6,28 @@ import { WidgetChatService } from './widget-chat.service';
 @Controller('widget')
 export class WidgetChatController {
   constructor(private widgetChat: WidgetChatService) {}
+
+  /**
+   * In-memory per-IP sliding-window limiter (60s). This backend has no
+   * throttler package; on serverless the map is per-instance, which still
+   * stops single-source abuse loops draining LLM/TTS credits. Polls get a
+   * generous limit (2s widget polling = ~30/min per client).
+   */
+  private hits = new Map<string, number[]>();
+
+  private limited(key: string, limit: number): boolean {
+    const now = Date.now();
+    const arr = (this.hits.get(key) || []).filter((t) => now - t < 60000);
+    arr.push(now);
+    if (this.hits.size > 2000) this.hits.clear();
+    this.hits.set(key, arr);
+    return arr.length > limit;
+  }
+
+  private ipOf(req: any): string {
+    const fwd = req?.headers?.['x-forwarded-for'];
+    return String(req?.ip || (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0] || 'unknown').trim();
+  }
 
   /**
    * Stateless guest chat used by the embeddable widget iframe and the
@@ -16,9 +38,13 @@ export class WidgetChatController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Guest chat turn over REST' })
   async chat(
+    @Req() req: any,
     @Body()
     body: { companyId?: string; conversationId?: string | null; message?: string },
   ) {
+    if (this.limited(`chat:${this.ipOf(req)}`, 30)) {
+      return { type: 'error', content: 'Too many messages — please wait a moment and try again.', code: 'RATE_LIMITED' };
+    }
     return this.widgetChat.run({
       companyId: body?.companyId,
       conversationId: body?.conversationId ?? null,
@@ -33,10 +59,14 @@ export class WidgetChatController {
   @Get('poll')
   @ApiOperation({ summary: 'Poll for new conversation messages' })
   poll(
+    @Req() req: any,
     @Query('companyId') companyId: string,
     @Query('conversationId') conversationId: string,
     @Query('since') since?: string,
   ) {
+    if (this.limited(`poll:${this.ipOf(req)}`, 180)) {
+      return { messages: [], latestId: null };
+    }
     return this.widgetChat.poll(companyId || '', conversationId || '', since);
   }
 
@@ -46,7 +76,11 @@ export class WidgetChatController {
    */
   @Post('tts')
   @ApiOperation({ summary: 'Synthesize speech in the cloned voice' })
-  async tts(@Body('text') text: unknown, @Res() res: any): Promise<void> {
+  async tts(@Req() req: any, @Body('text') text: unknown, @Res() res: any): Promise<void> {
+    if (this.limited(`tts:${this.ipOf(req)}`, 15)) {
+      res.status(429).json({ message: 'Too many voice requests — please wait a moment' });
+      return;
+    }
     const clean = typeof text === 'string' ? text.trim() : '';
     if (!clean || clean.length > 500) {
       res.status(400).json({ message: 'A non-empty text (max 500 characters) is required' });
