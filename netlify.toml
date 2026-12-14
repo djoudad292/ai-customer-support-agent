@@ -4,4 +4,4 @@
   publish = "out"
 
 [build.environment]
-  NEXT_PUBLIC_API_URL = "https://vessels-shanghai-armed-hardware.trycloudflare.com"
+  NEXT_PUBLIC_API_URL = "https://remainder-park-criteria-trio.trycloudflare.com"
