@@ -73,9 +73,9 @@ export class WidgetController {
     .msg.user{background:#12402f;color:#e8f2ec;align-self:flex-end;border-bottom-right-radius:3px}
     .msg.bot{background:#171c23;color:#e6e6e3;align-self:flex-start;border-bottom-left-radius:3px}
     .input-bar{padding:10px 12px;background:#11161d;border-top:1px solid #1e242c;display:flex;gap:8px}
-    .input-bar input{flex:1;padding:9px 12px;border:1px solid #262e38;border-radius:8px;background:#0d1117;color:#e6e6e3;font-size:13px;outline:none}
+    .input-bar input{flex:1;min-width:0;padding:9px 12px;border:1px solid #262e38;border-radius:8px;background:#0d1117;color:#e6e6e3;font-size:13px;outline:none}
     .input-bar input:focus{border-color:#3f9c6d}
-    .input-bar button{padding:9px 14px;background:#e6e6e3;border:none;border-radius:8px;color:#14161a;font-size:13px;cursor:pointer;font-weight:600}
+    .input-bar button{flex:0 0 auto;padding:9px 14px;background:#e6e6e3;border:none;border-radius:8px;color:#14161a;font-size:13px;cursor:pointer;font-weight:600}
     .input-bar button:hover{background:#ffffff}
     .typing{display:none;align-self:flex-start;padding:9px 12px;background:#171c23;border-radius:10px}
     .typing span{display:inline-block;width:5px;height:5px;background:#69737d;border-radius:50%;margin:0 2px;animation:bounce 1.4s infinite}
