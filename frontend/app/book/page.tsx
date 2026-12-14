@@ -41,7 +41,12 @@ export default function BookPage() {
   useEffect(() => {
     fetch(`${API_BASE}/widget/booking/availability?companyId=demo&days=7`)
       .then((r) => r.json())
-      .then((d) => { setDays(d.days || []); })
+      .then((d) => {
+        const list: Day[] = d.days || [];
+        setDays(list);
+        const firstOpen = list.findIndex((day) => day.slots.some((s) => s.available));
+        if (firstOpen >= 0) setDayIdx(firstOpen);
+      })
       .catch(() => setError('Could not load availability. Please try again.'))
       .finally(() => setLoading(false));
   }, []);
