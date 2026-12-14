@@ -59,37 +59,37 @@ export default function Home() {
 
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-[var(--pub-line)] bg-[var(--pub-bg)]">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-[15px] font-semibold tracking-tight text-[var(--pub-ink)]">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex shrink-0 items-baseline gap-2.5">
+            <span className="whitespace-nowrap text-[15px] font-semibold tracking-tight text-[var(--pub-ink)]">
               SupportAI
             </span>
-            <span className="hidden text-[11px] text-[var(--pub-ink-3)] sm:inline">
+            <span className="hidden whitespace-nowrap text-[11px] text-[var(--pub-ink-3)] sm:inline">
               AI customer support
             </span>
           </div>
-          <div className="flex items-center gap-1.5 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
             <Link
               href="/try"
-              className="px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)]"
+              className="whitespace-nowrap px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)]"
             >
               Try it
             </Link>
             <a
               href="#embed"
-              className="hidden px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)] sm:inline"
+              className="hidden whitespace-nowrap px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)] sm:inline"
             >
               Embed it
             </a>
             <Link
               href="/login"
-              className="rounded-md px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)]"
+              className="whitespace-nowrap rounded-md px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)]"
             >
               Log in
             </Link>
             <Link
               href="/register"
-              className="rounded-md border border-[var(--pub-line-strong)] px-3 py-2 text-[13px] font-medium text-[var(--pub-ink)] hover:bg-[var(--pub-panel)]"
+              className="hidden whitespace-nowrap rounded-md border border-[var(--pub-line-strong)] px-3 py-2 text-[13px] font-medium text-[var(--pub-ink)] hover:bg-[var(--pub-panel)] sm:inline-block"
             >
               Create account
             </Link>

@@ -123,6 +123,8 @@ export class WidgetController {
     // falls back to POST /widget/chat so a socket outage can never wedge chat.
     var ws = null;
     var wsReady = false;
+    var restMode = false; // true on serverless hosts (health ws=false) or after repeated socket failures: REST is the transport, status is Online not Reconnecting...
+    var healthOk = false;
     var wsAttempts = 0;
     var reconnectTimer = null;
     var inflight = null; // { data, timer, fellBack } — at most one socket turn
@@ -231,6 +233,7 @@ export class WidgetController {
         return res.json();
       }).then(function(d) {
         restPending--;
+        if (restMode) setStatus('Online');
         deliver(d);
       }).catch(function() {
         restPending--;
@@ -342,7 +345,7 @@ export class WidgetController {
     }
 
     function scheduleReconnect() {
-      if (reconnectTimer) return;
+      if (reconnectTimer || restMode) return;
       wsAttempts++;
       var delay = Math.min(1000 * Math.pow(2, wsAttempts - 1), 30000);
       reconnectTimer = setTimeout(function() {
@@ -352,7 +355,7 @@ export class WidgetController {
     }
 
     function connectWs() {
-      if (ws || !window.WebSocket) return;
+      if (ws || !window.WebSocket || restMode) return;
       try {
         ws = new WebSocket(wsEndpoint());
       } catch (e) {
@@ -376,9 +379,12 @@ export class WidgetController {
         receive(d);
       };
       ws.onclose = function() {
+        // REST mode (serverless / repeated socket failure): the socket is
+        // not coming back, but REST works — stay Online, do not reconnect.
+        if (!restMode && healthOk && wsAttempts >= 2) restMode = true;
         wsReady = false;
         ws = null;
-        setStatus('Reconnecting...');
+        setStatus(restMode ? 'Online' : 'Reconnecting...');
         if (inflight && !inflight.fellBack) {
           // The turn died with the socket — answer it over REST instead.
           clearTimeout(inflight.timer);
@@ -418,10 +424,20 @@ export class WidgetController {
     // Socket when the backend exposes /ws; REST stays the guaranteed fallback.
     connectWs();
 
-    fetch(API + '/health').then(function(r) { return r.ok; }).then(function(ok) {
-      if (ok && !wsReady) setStatus('Online');
+    fetch(API + '/health').then(function(r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json().catch(function() { return null; });
+    }).then(function(h) {
+      healthOk = true;
+      if (h && h.ws === false) {
+        // Serverless host: no long-lived sockets. REST is the working
+        // transport — stop WS retries and report Online, not Reconnecting...
+        restMode = true;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      }
+      if (!wsReady) setStatus('Online');
       maybeSendStarter();
-    }).catch(function() { setStatus('Reconnecting...'); });
+    }).catch(function() { if (!restMode && !wsReady) setStatus('Reconnecting...'); });
   </script>
 </body>
 </html>`;
