@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../common/prisma.service';
+import { detectLanguage, LANGUAGE_NAMES, takeoverHoldingReply } from '../common/language';
 import { AgentGraph } from './agent.graph';
 import { KnowledgeBaseService, KbSource } from '../knowledge-base/knowledge-base.service';
 
@@ -52,7 +53,7 @@ export class AgentService {
     return this.trace;
   }
 
-  async chat(companyId: string, conversationId: string, message: string) {
+  async chat(companyId: string, conversationId: string, message: string, locale?: string) {
     this.logger.log(`Processing message for conversation ${conversationId}`);
     this.trace = []; // Reset trace for new request
 
@@ -82,12 +83,34 @@ export class AgentService {
       },
     });
 
+    // Human takeover: a dashboard agent has joined this thread (system
+    // message with metadata.agentTakeover=true, cleared by resume-ai). The
+    // AI stays silent except for one holding reply in the customer's language.
+    const lang = detectLanguage(message, locale);
+    const latestSystemFlag = [...(conversation?.messages || [])]
+      .reverse()
+      .find((m: any) => m.senderType === 'system' && typeof (m.metadata as any)?.agentTakeover === 'boolean');
+    const takeoverActive = (latestSystemFlag?.metadata as any)?.agentTakeover === true;
+    if (takeoverActive) {
+      const response = takeoverHoldingReply(lang);
+      await this.prisma.message.create({
+        data: {
+          id: crypto.randomUUID(),
+          conversationId,
+          senderType: 'agent',
+          senderId: 'ai-agent',
+          content: response,
+        },
+      });
+      return { conversationId, response, action: 'human_takeover', actionSummary: 'Human agent has taken over; AI paused', executed: [], trace: this.trace, metadata: null, retrievalMode: 'human-takeover', sources: [] };
+    }
+
     // Fast path: prior-auth style evaluation prompts go straight to a single
     // cited RAG call (temp 0) instead of the generic support graph. This skips
     // a full LLM router round-trip (~20-30s) and guarantees citation-shaped
     // output instead of conversational chatter.
     if (/evaluate\b.*\bcriteria/i.test(message)) {
-      const { response, mode, sources } = await this.evaluateWithCitations(companyId, message);
+      const { response, mode, sources } = await this.evaluateWithCitations(companyId, message, LANGUAGE_NAMES[lang]);
       await this.prisma.message.create({
         data: {
           id: crypto.randomUUID(),
@@ -101,16 +124,26 @@ export class AgentService {
       return { conversationId, response, action: null, actionSummary: '', executed: [], trace: this.trace, metadata: null, retrievalMode: mode, sources };
     }
 
-    const history = conversation?.messages.map((m) => ({
-      role: m.senderType === 'customer' ? 'human' : 'ai',
-      content: m.content,
-    })) || [];
+    const history = (conversation?.messages || [])
+      .filter((m) => m.senderType !== 'system')
+      .map((m) => ({
+        role: m.senderType === 'customer' ? 'human' : 'ai',
+        content: m.content,
+      }));
+
+    // Multilingual replies: one system instruction (folded into the respond
+    // prompt by the graph) pins the reply language to the customer's.
+    const graphMessages = [
+      ...history,
+      { role: 'system', content: `Reply only in ${LANGUAGE_NAMES[lang]} (${lang}), whatever language the knowledge base context is in.` },
+      { role: 'human', content: message },
+    ];
 
     // Use stream to get intermediate steps
     const updates: Record<string, any>[] = [];
     try {
       const stream = await this.agentGraph.getCompiledGraph().stream({
-        messages: [...history, { role: 'human', content: message }],
+        messages: graphMessages,
         companyId,
         conversationId,
         pendingAction: null,
@@ -126,7 +159,7 @@ export class AgentService {
       this.logger.error(`Stream error: ${streamError}`);
       // Fallback to invoke
       const result = await this.agentGraph.invoke({
-        messages: [...history, { role: 'human', content: message }],
+        messages: graphMessages,
         companyId,
         conversationId,
       });
@@ -180,6 +213,7 @@ export class AgentService {
   private async evaluateWithCitations(
     companyId: string,
     request: string,
+    languageName = 'English',
   ): Promise<{ response: string; mode: string; sources: KbSource[] }> {
     const { results: chunks, mode } = await this.knowledgeBase.searchChunks(companyId, request);
     this.logger.log(`Evaluation retrieval mode: ${mode}`);
@@ -197,7 +231,7 @@ ${chunks.map((c) => c.text).join('\n\n')}
 REQUEST:
 ${request}
 
-Respond in exactly this shape:
+Reply only in ${languageName}. Respond in exactly this shape:
 1) Recommendation: APPROVE / NEEDS MORE INFO / FLAG FOR HUMAN REVIEW (one line)
 2) Criteria applied: each with [Criterion X-N] + page/section
 3) Missing: list, or "None"`;

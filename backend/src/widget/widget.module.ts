@@ -9,5 +9,6 @@ import { AgentModule } from '../agent/agent.module';
   imports: [AgentModule],
   controllers: [WidgetController, WidgetChatController],
   providers: [WidgetGateway, WidgetChatService],
+  exports: [WidgetGateway],
 })
 export class WidgetModule {}

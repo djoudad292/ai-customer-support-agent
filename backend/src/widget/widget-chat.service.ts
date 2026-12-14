@@ -36,6 +36,9 @@ export class WidgetChatService {
     await this.prisma.$executeRaw`CREATE TABLE IF NOT EXISTS tts_cache (cache_key TEXT PRIMARY KEY, audio BYTEA NOT NULL, created_at TIMESTAMPTZ DEFAULT now())`;
     await this.prisma.$executeRaw`CREATE TABLE IF NOT EXISTS rate_hits (hit_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
     await this.prisma.$executeRaw`CREATE INDEX IF NOT EXISTS rate_hits_key_created_idx ON rate_hits (hit_key, created_at)`;
+    await this.prisma.$executeRaw`CREATE TABLE IF NOT EXISTS chat_feedback (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, conversation_id TEXT, message_id TEXT, rating TEXT NOT NULL, reason TEXT, created_at TIMESTAMPTZ DEFAULT now())`;
+    await this.prisma.$executeRaw`CREATE INDEX IF NOT EXISTS chat_feedback_company_created_idx ON chat_feedback (company_id, created_at)`;
+    await this.prisma.$executeRaw`CREATE TABLE IF NOT EXISTS email_transcripts (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, conversation_id TEXT, email TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, provider_message_id TEXT, error TEXT, created_at TIMESTAMPTZ DEFAULT now())`;
     this.opsTablesReady = true;
   }
 
@@ -72,6 +75,7 @@ export class WidgetChatService {
     companyId?: string | null;
     conversationId?: string | null;
     message: string;
+    locale?: string;
   }): Promise<WidgetChatPayload> {
     const message = typeof opts.message === 'string' ? opts.message.trim() : '';
     const companyId = typeof opts.companyId === 'string' ? opts.companyId : '';
@@ -89,6 +93,7 @@ export class WidgetChatService {
         companyId,
         conversationId || crypto.randomUUID(),
         message,
+        opts.locale,
       );
 
       // Cited = response references sourced rules (criterion/page/section markers).
@@ -151,6 +156,8 @@ export class WidgetChatService {
       messages: fresh.map((m: any) => ({
         id: m.id,
         senderType: m.senderType,
+        senderId: m.senderId || null,
+        metadata: m.metadata || null,
         content: m.content,
         createdAt: m.createdAt,
       })),
@@ -210,6 +217,185 @@ export class WidgetChatService {
 
     await this.setTtsCache(cacheKey, audio).catch(() => undefined);
     return audio;
+  }
+
+  /** CSAT thumbs up/down from the widget. Stored per company for analytics. */
+  async submitFeedback(opts: {
+    companyId?: string;
+    conversationId?: string | null;
+    messageId?: string | null;
+    rating?: string;
+    reason?: string;
+  }) {
+    const companyId = String(opts.companyId || '');
+    const rating = opts.rating === 'up' || opts.rating === 'down' ? opts.rating : null;
+    if (!companyId || !rating) return { ok: false, error: 'Rating must be up or down' };
+    let conversationId: string | null = null;
+    if (opts.conversationId) {
+      const owned = await this.resolveOwnedConversation(companyId, opts.conversationId);
+      if (!owned) return { ok: false, error: 'Conversation not found' };
+      conversationId = owned;
+    }
+    await this.ensureOpsTables();
+    await this.prisma.$executeRaw`INSERT INTO chat_feedback (id, company_id, conversation_id, message_id, rating, reason) VALUES (${crypto.randomUUID()}, ${companyId}, ${conversationId}, ${opts.messageId || null}, ${rating}, ${String(opts.reason || '').slice(0, 500) || null})`;
+    return { ok: true };
+  }
+
+  /** Public order tracking for the /track page (safe fields only). */
+  async trackOrder(companyId: string, orderNumber: string) {
+    const num = String(orderNumber || '').trim().slice(0, 64);
+    if (!companyId || !num) return { found: false, error: 'Order number is required' };
+    const order: any = await this.prisma.order.findFirst({ where: { companyId, orderNumber: num } });
+    if (!order) return { found: false, error: 'Order not found' };
+    const steps = ['processing', 'shipped', 'delivered'];
+    const idx = order.status === 'cancelled' ? -1 : steps.indexOf(order.status === 'in_transit' ? 'shipped' : order.status);
+    return {
+      found: true,
+      order: {
+        orderNumber: order.orderNumber,
+        status: order.status,
+        total: order.total,
+        currency: order.currency,
+        trackingNumber: order.trackingNumber || null,
+        items: Array.isArray(order.items) ? order.items : [],
+        createdAt: order.createdAt,
+        updatedAt: order.updatedAt,
+        stepIndex: idx,
+        steps,
+      },
+    };
+  }
+
+  private algeriaToday(): { y: number; mo: number; d: number } {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+    return { y: get('year'), mo: get('month'), d: get('day') };
+  }
+
+  /** Public booking calendar: next `days` days of Africa/Algiers slots. */
+  async bookingAvailability(companyId: string, days = 7) {
+    const n = Math.min(14, Math.max(1, Number(days) || 7));
+    const hours = [9, 10, 11, 14, 15, 16];
+    const { y, mo, d } = this.algeriaToday();
+    const rangeStart = new Date(Date.UTC(y, mo - 1, d));
+    const rangeEnd = new Date(Date.UTC(y, mo - 1, d + n + 1));
+    const existing = await this.prisma.appointment.findMany({
+      where: { companyId, status: { not: 'cancelled' }, startTime: { gte: rangeStart, lt: rangeEnd } },
+      select: { startTime: true },
+    });
+    const booked = new Set(existing.map((a: any) => new Date(a.startTime).toISOString()));
+    const nowPlus = Date.now() + 30 * 60 * 1000;
+    const dayList = [];
+    for (let off = 0; off < n; off++) {
+      const base = new Date(Date.UTC(y, mo - 1, d + off));
+      const slots = hours
+        .map((h) => new Date(Date.UTC(y, mo - 1, d + off, h - 1)))
+        .filter((s) => s.getTime() > nowPlus)
+        .map((s) => ({
+          startTime: s.toISOString(),
+          label: `${String(s.getUTCHours() + 1).padStart(2, '0')}:00`,
+          available: !booked.has(s.toISOString()),
+        }));
+      dayList.push({
+        date: base.toISOString().slice(0, 10),
+        label: base.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }),
+        slots,
+      });
+    }
+    return { companyId, timezone: 'Africa/Algiers', days: dayList };
+  }
+
+  /** Book one calendar slot (30 min). Validates slot shape + not already taken. */
+  async bookAppointment(companyId: string, input: { name?: string; email?: string; startTime?: string; notes?: string }) {
+    const name = String(input?.name || '').trim().slice(0, 120);
+    const email = String(input?.email || '').trim().slice(0, 160);
+    const start = new Date(String(input?.startTime || ''));
+    if (!companyId || !name || !/.+@.+\..+/.test(email) || Number.isNaN(start.getTime())) {
+      return { ok: false, error: 'Name, a valid email and a time slot are required' };
+    }
+    if (start.getTime() <= Date.now() + 5 * 60 * 1000) return { ok: false, error: 'That time has already passed' };
+    const localHour = start.getUTCHours() + 1;
+    if (start.getUTCMinutes() !== 0 || ![9, 10, 11, 14, 15, 16].includes(localHour)) {
+      return { ok: false, error: 'Please pick one of the available time slots' };
+    }
+    const clash = await this.prisma.appointment.findFirst({
+      where: { companyId, startTime: start, status: { not: 'cancelled' } },
+      select: { id: true },
+    });
+    if (clash) return { ok: false, error: 'That slot was just taken — please pick another time' };
+    const appt: any = await this.prisma.appointment.create({
+      data: {
+        id: crypto.randomUUID(),
+        companyId,
+        customerName: name,
+        customerEmail: email,
+        title: 'Support call',
+        notes: String(input?.notes || '').slice(0, 500) || null,
+        startTime: start,
+        endTime: new Date(start.getTime() + 30 * 60 * 1000),
+        status: 'confirmed',
+      },
+    });
+    return {
+      ok: true,
+      appointment: { id: appt.id, startTime: appt.startTime, endTime: appt.endTime, status: appt.status },
+    };
+  }
+
+  /**
+   * Email the conversation transcript to the customer. Sent via Resend when
+   * RESEND_API_KEY + MAIL_FROM are configured; otherwise the transcript is
+   * stored with status 'queued' (never reported as sent when it was not).
+   */
+  async emailTranscript(opts: { companyId?: string; conversationId?: string; email?: string }) {
+    const companyId = String(opts.companyId || '');
+    const email = String(opts.email || '').trim().slice(0, 160);
+    if (!/.+@.+\..+/.test(email)) return { ok: false, error: 'A valid email is required' };
+    const owned = await this.resolveOwnedConversation(companyId, opts.conversationId);
+    if (!owned) return { ok: false, error: 'Conversation not found' };
+    const messages = await this.prisma.message.findMany({
+      where: { conversationId: owned }, orderBy: { createdAt: 'asc' },
+    });
+    const tickets = await this.prisma.ticket.findMany({
+      where: { conversationId: owned }, orderBy: { createdAt: 'asc' }, select: { ticketNumber: true, status: true },
+    });
+    const subject = 'Your SupportAI conversation transcript';
+    const lines = messages.map((m: any) => {
+      const who = m.senderType === 'customer' ? 'You' : m.senderType === 'agent' && m.senderId === 'human-agent' ? 'Agent' : m.senderType === 'system' ? 'System' : 'AI Support';
+      return `[${who}] ${m.content}`;
+    });
+    const ticketLine = tickets.length ? `\nTickets: ${tickets.map((t: any) => `${t.ticketNumber} (${t.status})`).join(', ')}` : '';
+    const body = `Here is a copy of your SupportAI conversation.\n${ticketLine}\n\n${lines.join('\n\n')}\n`;
+    let status = 'queued';
+    let providerId: string | null = null;
+    let error: string | null = null;
+    const resendKey = process.env.RESEND_API_KEY;
+    const mailFrom = process.env.MAIL_FROM;
+    if (resendKey && mailFrom) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: mailFrom, to: [email], subject, text: body }),
+        });
+        const data: any = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(`Resend HTTP ${res.status}: ${JSON.stringify(data).slice(0, 150)}`);
+        status = 'sent';
+        providerId = data.id || null;
+      } catch (e) {
+        status = 'failed';
+        error = String((e as Error).message || e).slice(0, 300);
+        this.logger.error(`Transcript email failed: ${error}`);
+      }
+    } else {
+      error = 'email_not_configured';
+    }
+    await this.ensureOpsTables();
+    const id = crypto.randomUUID();
+    await this.prisma.$executeRaw`INSERT INTO email_transcripts (id, company_id, conversation_id, email, subject, body, status, provider_message_id, error) VALUES (${id}, ${companyId}, ${owned}, ${email}, ${subject}, ${body}, ${status}, ${providerId}, ${error})`;
+    return { ok: true, status, transcriptId: id };
   }
 
   async resolveOwnedConversation(

@@ -79,10 +79,25 @@ export class WidgetGateway
     );
   }
 
+  /**
+   * Push a payload (human-agent reply, takeover/resume system notice) to every
+   * socket attached to this conversation. REST/poll widgets pick the same
+   * messages up from the DB feed, so this is best-effort live delivery only.
+   */
+  broadcastConversation(companyId: string, conversationId: string, payload: unknown) {
+    const clients: Set<any> = (this.server as any)?.clients || new Set();
+    const raw = JSON.stringify(payload);
+    clients.forEach((c: any) => {
+      if (c.companyId === companyId && c.conversationId === conversationId && c.readyState === 1) {
+        try { c.send(raw); } catch { /* socket died mid-broadcast; poll covers it */ }
+      }
+    });
+  }
+
   @SubscribeMessage('chat')
   async handleChat(
     @ConnectedSocket() client: WidgetSocket,
-    @MessageBody() data: { message: string; conversationId?: string | null },
+    @MessageBody() data: { message: string; conversationId?: string | null; locale?: string },
   ) {
     // A socket may only continue the conversation it created: a client-supplied
     // id is never trusted on its own, otherwise a leaked conversationId would
@@ -96,6 +111,7 @@ export class WidgetGateway
       companyId: client.companyId,
       conversationId,
       message: typeof data?.message === 'string' ? data.message : '',
+      locale: typeof data?.locale === 'string' ? data.locale : undefined,
     });
 
     if (payload.type === 'message' && payload.conversationId) {

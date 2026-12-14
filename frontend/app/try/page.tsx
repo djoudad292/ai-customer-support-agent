@@ -39,6 +39,18 @@ export default function TryPage() {
               Try it
             </Link>
             <Link
+              href="/track"
+              className="hidden whitespace-nowrap px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)] md:inline-block"
+            >
+              Track order
+            </Link>
+            <Link
+              href="/book"
+              className="hidden whitespace-nowrap px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)] md:inline-block"
+            >
+              Book a call
+            </Link>
+            <Link
               href="/login"
               className="whitespace-nowrap rounded-md px-2 py-2 text-[13px] text-[var(--pub-ink-2)] hover:text-[var(--pub-ink)]"
             >
@@ -66,7 +78,9 @@ export default function TryPage() {
             <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--pub-ink-2)]">
               This is the real chat. It answers from a knowledge base, opens
               tickets, checks orders, captures leads and hands the conversation
-              to a person when it needs judgement. Type a question below — the
+              to a person when it needs judgement. Rate any answer with thumbs
+              up/down, email yourself the transcript, or write in French or
+              Spanish — it replies in your language. Type a question below — the
               demo runs in a shared guest workspace with a fresh thread each
               visit.
             </p>
@@ -107,6 +121,12 @@ export default function TryPage() {
                 </li>
               ))}
             </ul>
+            <p className="mt-4 text-[13px] text-[var(--pub-ink-2)]">
+              Or skip the chat:{" "}
+              <Link href="/track" className="font-medium text-[var(--pub-accent)] underline underline-offset-2">track your order</Link>
+              {" · "}
+              <Link href="/book" className="font-medium text-[var(--pub-accent)] underline underline-offset-2">book a call</Link>
+            </p>
           </div>
 
           <div id="chat" className="order-1 scroll-mt-20 lg:order-2 lg:pt-4">

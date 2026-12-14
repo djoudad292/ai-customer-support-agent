@@ -33,7 +33,7 @@ export class WidgetChatController {
   async chat(
     @Req() req: any,
     @Body()
-    body: { companyId?: string; conversationId?: string | null; message?: string },
+    body: { companyId?: string; conversationId?: string | null; message?: string; locale?: string },
   ) {
     if (await this.limited(`chat:${this.ipOf(req)}`, 30)) {
       return { type: 'error', content: 'Too many messages — please wait a moment and try again.', code: 'RATE_LIMITED' };
@@ -42,6 +42,7 @@ export class WidgetChatController {
       companyId: body?.companyId,
       conversationId: body?.conversationId ?? null,
       message: typeof body?.message === 'string' ? body.message : '',
+      locale: typeof body?.locale === 'string' ? body.locale : undefined,
     });
   }
 
@@ -61,6 +62,62 @@ export class WidgetChatController {
       return { messages: [], latestId: null };
     }
     return this.widgetChat.poll(companyId || '', conversationId || '', since);
+  }
+
+  /** Public order tracking (/track page): safe order fields by number. */
+  @Get('orders/track')
+  @ApiOperation({ summary: 'Track an order by number' })
+  async trackOrder(
+    @Req() req: any,
+    @Query('companyId') companyId: string,
+    @Query('orderNumber') orderNumber: string,
+  ) {
+    if (await this.limited(`track:${this.ipOf(req)}`, 30)) return { found: false, error: 'Too many requests — please wait a moment' };
+    return this.widgetChat.trackOrder(companyId || 'demo', orderNumber || '');
+  }
+
+  /** Public booking calendar availability (/book page). */
+  @Get('booking/availability')
+  @ApiOperation({ summary: 'Booking availability for the next days' })
+  async bookingAvailability(@Req() req: any, @Query('companyId') companyId: string, @Query('days') days?: string) {
+    if (await this.limited(`avail:${this.ipOf(req)}`, 60)) return { days: [] };
+    return this.widgetChat.bookingAvailability(companyId || 'demo', Number(days) || 7);
+  }
+
+  /** Book a calendar slot from the public /book page. */
+  @Post('booking')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Book a support call slot' })
+  async book(
+    @Req() req: any,
+    @Body() body: { companyId?: string; name?: string; email?: string; startTime?: string; notes?: string },
+  ) {
+    if (await this.limited(`booking:${this.ipOf(req)}`, 10)) return { ok: false, error: 'Too many booking attempts — please wait a moment' };
+    return this.widgetChat.bookAppointment(body?.companyId || 'demo', body || {});
+  }
+
+  /** CSAT thumbs up/down after an AI reply. */
+  @Post('feedback')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Record reply feedback (CSAT)' })
+  async feedback(
+    @Req() req: any,
+    @Body() body: { companyId?: string; conversationId?: string | null; messageId?: string | null; rating?: string; reason?: string },
+  ) {
+    if (await this.limited(`feedback:${this.ipOf(req)}`, 30)) return { ok: false, error: 'Too many requests — please wait a moment' };
+    return this.widgetChat.submitFeedback(body || {});
+  }
+
+  /** Email the customer a copy of this conversation transcript. */
+  @Post('transcript')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Email conversation transcript' })
+  async transcript(
+    @Req() req: any,
+    @Body() body: { companyId?: string; conversationId?: string; email?: string },
+  ) {
+    if (await this.limited(`transcript:${this.ipOf(req)}`, 5)) return { ok: false, error: 'Too many requests — please wait a moment' };
+    return this.widgetChat.emailTranscript(body || {});
   }
 
   /**

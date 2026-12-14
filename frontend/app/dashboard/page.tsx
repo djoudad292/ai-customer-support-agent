@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { apiFetch, API_BASE } from "@/lib/api";
-import { GitBranch, MessageSquare, Ticket, BookOpen, Settings, Package, ClipboardList, CalendarDays, Download } from "lucide-react";
+import { GitBranch, MessageSquare, Ticket, BookOpen, Settings, Package, ClipboardList, CalendarDays, Download, ThumbsUp } from "lucide-react";
 import { Card, CardHeader, CardTitle, Button, Badge, Spinner } from "@supportai/ui/web";
 
 const APK_URL = "https://github.com/djoudad292/ai-customer-support-agent/releases/download/latest-apk/ai-customer-support.apk";
@@ -30,6 +30,7 @@ export default function DashboardPage() {
     { label: "Leads", value: stats?.leads?.total ?? stats?.leads ?? 0, icon: ClipboardList, tone: "violet" as const },
     { label: "Appointments", value: stats?.appointments?.total ?? stats?.appointments ?? 0, icon: CalendarDays, tone: "accent" as const },
     { label: "Knowledge Base", value: stats?.documents?.total ?? stats?.documents ?? 0, sub: "docs", icon: BookOpen, tone: "accent" as const },
+    { label: "CSAT", value: stats?.totalFeedback ? `${stats.csatScore}%` : "—", sub: stats?.totalFeedback ? `${stats.totalFeedback} ratings` : "no ratings yet", icon: ThumbsUp, tone: "success" as const },
   ];
 
   return (

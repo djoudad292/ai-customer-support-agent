@@ -72,6 +72,21 @@ export class WidgetController {
     .msg{max-width:85%;padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.55;white-space:pre-wrap}
     .msg.user{background:#12402f;color:#e8f2ec;align-self:flex-end;border-bottom-right-radius:3px}
     .msg.bot{background:#171c23;color:#e6e6e3;align-self:flex-start;border-bottom-left-radius:3px}
+    .msg.agent{background:#1d2733;color:#e6e6e3;align-self:flex-start;border-bottom-left-radius:3px;border:1px solid #2a3a4a}
+    .msg.system{align-self:center;max-width:92%;background:transparent;border:1px solid #2a333f;color:#9fb0a8;font-size:11px;text-align:center;border-radius:999px;padding:6px 12px}
+    .msg .who{display:block;font-size:10px;font-weight:700;letter-spacing:.05em;color:#8fd0ae;margin-bottom:3px;text-transform:uppercase}
+    .feedback{align-self:flex-start;display:flex;align-items:center;gap:6px;font-size:11px;color:#7d8792;padding:0 2px}
+    .feedback button{flex:0 0 auto;width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #262e38;border-radius:7px;background:#11161d;color:#9fb0a8;cursor:pointer}
+    .feedback button:hover{color:#e6e6e3;border-color:#3f9c6d}
+    .feedback button:disabled{opacity:.45;cursor:default}
+    .transcript-bar{padding:6px 12px 8px;background:#11161d;border-top:1px solid #141a21}
+    #transcriptToggle{background:none;border:none;color:#7d8792;font-size:11px;cursor:pointer;padding:2px 0}
+    #transcriptToggle:hover{color:#e6e6e3}
+    #transcriptForm{display:none;gap:6px;margin-top:6px}
+    #transcriptForm.open{display:flex}
+    #transcriptForm input{flex:1;min-width:0;padding:7px 10px;border:1px solid #262e38;border-radius:7px;background:#0d1117;color:#e6e6e3;font-size:12px;outline:none}
+    #transcriptForm button{flex:0 0 auto;padding:7px 12px;background:#e6e6e3;border:none;border-radius:7px;color:#14161a;font-size:12px;font-weight:600;cursor:pointer}
+    #transcriptStatus{font-size:11px;color:#8fd0ae;margin-top:5px;min-height:13px}
     .input-bar{padding:10px 12px;background:#11161d;border-top:1px solid #1e242c;display:flex;gap:8px}
     .input-bar input{flex:1;min-width:0;padding:9px 12px;border:1px solid #262e38;border-radius:8px;background:#0d1117;color:#e6e6e3;font-size:13px;outline:none}
     .input-bar input:focus{border-color:#3f9c6d}
@@ -109,9 +124,18 @@ export class WidgetController {
     <button id="speakToggle" aria-label="Read replies aloud" aria-pressed="false" title="Read replies aloud" style="padding:0 10px;display:inline-flex;align-items:center;justify-content:center"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg></button>
     <button id="send">Send</button>
   </div>
+  <div class="transcript-bar">
+    <button id="transcriptToggle" aria-expanded="false">Email me this conversation</button>
+    <div id="transcriptForm">
+      <input id="transcriptEmail" type="email" placeholder="you@example.com" aria-label="Email for transcript" />
+      <button id="transcriptSend">Send</button>
+    </div>
+    <div id="transcriptStatus" role="status"></div>
+  </div>
   <script>
     var CONV_ID = null;
     var COMPANY_ID = new URLSearchParams(location.search).get('company') || 'demo';
+    var LOCALE = (navigator.language || 'en').slice(0, 5);
     var API = location.origin;
     var ACTION_LABELS = { ticket:'Support ticket', appointment:'Appointment', lead:'Contact saved', order:'Order checked', escalate:'Human handoff' };
 
@@ -119,6 +143,8 @@ export class WidgetController {
     var MIC_ON_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="currentColor" stroke="none" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
     var VOLUME_X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>';
     var VOLUME_ON_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+    var THUMB_UP_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>';
+    var THUMB_DOWN_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>';
     var CHECK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
     var X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 
@@ -146,12 +172,55 @@ export class WidgetController {
       document.getElementById('typing').style.display = busy ? 'flex' : 'none';
     }
 
-    function addMsg(text, who) {
+    function addMsg(text, who, label) {
       var m = document.createElement('div');
       m.className = 'msg ' + who;
-      m.textContent = text;
+      if (label) {
+        var whoEl = document.createElement('span');
+        whoEl.className = 'who';
+        whoEl.textContent = label;
+        m.appendChild(whoEl);
+        m.appendChild(document.createTextNode(text));
+      } else {
+        m.textContent = text;
+      }
       var box = document.getElementById('msgs');
       box.appendChild(m);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function addFeedbackRow(messageId) {
+      var row = document.createElement('div');
+      row.className = 'feedback';
+      var label = document.createElement('span');
+      label.textContent = 'Helpful?';
+      row.appendChild(label);
+      function rate(rating) {
+        Array.prototype.forEach.call(row.querySelectorAll('button'), function(b) { b.disabled = true; });
+        fetch(API + '/widget/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ companyId: COMPANY_ID, conversationId: CONV_ID, messageId: messageId || null, rating: rating })
+        }).then(function(r) { return r.json(); }).then(function() {
+          row.textContent = 'Thanks for your feedback';
+        }).catch(function() {
+          row.textContent = 'Thanks for your feedback';
+        });
+      }
+      var up = document.createElement('button');
+      up.type = 'button';
+      up.setAttribute('aria-label', 'Helpful');
+      up.innerHTML = THUMB_UP_ICON;
+      up.onclick = function() { rate('up'); };
+      var down = document.createElement('button');
+      down.type = 'button';
+      down.setAttribute('aria-label', 'Not helpful');
+      down.innerHTML = THUMB_DOWN_ICON;
+      down.onclick = function() { rate('down'); };
+      row.appendChild(up);
+      row.appendChild(down);
+      var box = document.getElementById('msgs');
+      box.appendChild(row);
       box.scrollTop = box.scrollHeight;
     }
 
@@ -203,7 +272,19 @@ export class WidgetController {
     function deliver(d) {
       if (d.type === 'message') {
         if (d.conversationId) CONV_ID = d.conversationId;
+        if (d.senderType === 'system') {
+          addMsg(d.content, 'system');
+          updateTyping();
+          return;
+        }
+        if (d.senderType === 'agent' && d.senderId === 'human-agent') {
+          addMsg(d.content, 'agent', 'Agent');
+          if (voiceOn) speakReply(d.content);
+          updateTyping();
+          return;
+        }
         addMsg(d.content, 'bot');
+        addFeedbackRow(d.messageId || null);
         if (voiceOn) speakReply(d.content);
         if (d.sources && d.sources.length) addSources(d.sources);
         if (d.executed && d.executed.length) {
@@ -221,8 +302,9 @@ export class WidgetController {
       // Handshake/ack frames are transport state, not chat replies.
       if (d.type === 'connected' || d.type === 'joined') return;
       // This turn already went out over REST after a socket failure — a late
-      // socket frame must not render the same answer twice.
-      if (inflight && inflight.fellBack) return;
+      // socket frame must not render the same answer twice. Human takeover
+      // notices and agent messages are not that answer, so they still land.
+      if (inflight && inflight.fellBack && d.senderType !== 'system' && d.senderType !== 'agent') return;
       if (inflight) clearTimeout(inflight.timer);
       inflight = null;
       deliver(d);
@@ -331,7 +413,7 @@ export class WidgetController {
           if (!lastPollId) { lastPollId = d.latestId || null; return; }
           (d.messages || []).forEach(function(m) {
             if (m.senderType === 'customer') return;
-            deliver({ type: 'message', content: m.content, conversationId: CONV_ID });
+            deliver({ type: 'message', content: m.content, conversationId: CONV_ID, senderType: m.senderType, senderId: m.senderId, messageId: m.id });
           });
           if (d.latestId) lastPollId = d.latestId;
         })
@@ -394,7 +476,7 @@ export class WidgetController {
       addMsg(text, 'user');
       inp.value = '';
       setStatus('Online');
-      var data = { message: text, conversationId: CONV_ID, companyId: COMPANY_ID };
+      var data = { message: text, conversationId: CONV_ID, companyId: COMPANY_ID, locale: LOCALE };
       // A tombstone (previous socket turn already handed to REST) is spent.
       if (inflight && inflight.fellBack) inflight = null;
       if (wsReady && !inflight) startWsTurn(data);
@@ -414,7 +496,7 @@ export class WidgetController {
       };
       updateTyping();
       try {
-        ws.send(JSON.stringify({ event: 'chat', data: { message: data.message, conversationId: data.conversationId } }));
+        ws.send(JSON.stringify({ event: 'chat', data: { message: data.message, conversationId: data.conversationId, locale: data.locale } }));
       } catch (e) {
         inflight.fellBack = true;
         restChat(inflight.data);
@@ -502,6 +584,29 @@ export class WidgetController {
       document.getElementById('mic').disabled = true;
       document.getElementById('mic').title = 'Voice input is not supported in this browser';
     }
+    document.getElementById('transcriptToggle').onclick = function() {
+      var form = document.getElementById('transcriptForm');
+      var open = form.classList.toggle('open');
+      this.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) document.getElementById('transcriptEmail').focus();
+    };
+    document.getElementById('transcriptSend').onclick = function() {
+      var status = document.getElementById('transcriptStatus');
+      var email = document.getElementById('transcriptEmail').value.trim();
+      if (!CONV_ID) { status.textContent = 'Send a message first, then ask for the transcript.'; return; }
+      if (!email) { status.textContent = 'Enter your email first.'; return; }
+      status.textContent = 'Sending…';
+      fetch(API + '/widget/transcript', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId: COMPANY_ID, conversationId: CONV_ID, email: email })
+      }).then(function(r) { return r.json(); }).then(function(d) {
+        if (!d.ok) { status.textContent = d.error || 'Could not send the transcript.'; return; }
+        status.textContent = d.status === 'sent' ? 'Transcript emailed to ' + email : 'Transcript saved — it will be emailed as soon as mail is configured.';
+      }).catch(function() {
+        status.textContent = 'Could not send the transcript. Please try again.';
+      });
+    };
     if (!('speechSynthesis' in window) && !window.AudioContext) {
       document.getElementById('speakToggle').disabled = true;
       document.getElementById('speakToggle').title = 'Speech output is not supported in this browser';
